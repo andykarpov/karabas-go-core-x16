@@ -51,6 +51,8 @@ module x16_machine (
     output wire  [7:0] vram_wrnibblesel,
     output wire        vram_write,
     input  wire [31:0] vram_rddata,
+    output wire        vram_req,
+    input  wire        vram_busy,
 
     // video (clk_vera)
     output wire  [3:0] vga_r,
@@ -282,9 +284,9 @@ module x16_machine (
             mem_req   <= mem_cs;
             mem_we    <= mem_wr;
             mem_wdata <= cpu_do;
-            mem_addr  <= kernal_cs ? {3'b010, eff_rom_bank, cpu_a[13:0]}
-                       : hi_ram_cs ? {4'b0000, ram_bank_r, cpu_a[12:0]}
-                       :             {9'b100000000, cpu_a};
+            mem_addr  <= kernal_cs ? {3'b001, eff_rom_bank, cpu_a[13:0]}       // 0x400000
+                       : hi_ram_cs ? {4'b0000, ram_bank_r, cpu_a[12:0]}         // 0x000000
+                       :             {9'b010000000, cpu_a};                     // 0x800000
         end
     end
 
@@ -337,6 +339,8 @@ module x16_machine (
         .vram_wrnibblesel(vram_wrnibblesel),
         .vram_write      (vram_write),
         .vram_rddata_ext (vram_rddata),
+        .vram_req        (vram_req),
+        .vram_busy       (vram_busy),
         .spi_sck         (vera_spi_sck),
         .spi_mosi        (vera_spi_mosi),
         .spi_miso        (spi_miso),
