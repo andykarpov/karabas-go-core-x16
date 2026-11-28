@@ -10,8 +10,13 @@ module top(
     input  wire       extbus_cs_n,   /* Chip select */
     input  wire       extbus_rd_n,   /* Read strobe */
     input  wire       extbus_wr_n,   /* Write strobe */
-    input  wire [4:0] extbus_a,      /* Address */
-    inout  wire [7:0] extbus_d,      /* Data (bi-directional) */
+    // karabas: no inout bus and no strobe-clocked latches: the CPU side (x16_machine) holds the
+    // address of the last read, the address and data of the last write (loaded when its strobe
+    // rises, kept until the next strobe of the same kind, as the edge latches of the original did)
+    input  wire [4:0] extbus_rdaddr, /* Address of the read (held) */
+    input  wire [4:0] extbus_wraddr, /* Address of the write (held) */
+    input  wire [7:0] extbus_wrdata, /* Data of the write (held) */
+    output wire [7:0] extbus_rddata, /* Read data (combinational from extbus_rdaddr) */
     output wire       extbus_irq_n,  /* IRQ */
 
     // VGA interface
@@ -20,6 +25,15 @@ module top(
     output reg  [3:0] vga_b       /* synthesis syn_useioff = 1 */,
     output reg        vga_hsync   /* synthesis syn_useioff = 1 */,
     output reg        vga_vsync   /* synthesis syn_useioff = 1 */,
+    output reg        vga_de,        // karabas: display enable for HDMI (with vga_r/g/b)
+
+    // karabas: the VRAM (32K x 32) outside (main_ram of vram_if): the address etc. combinational,
+    // sampled at the clock edge, read data valid in the next clock (as the SPRAM of main_ram)
+    output wire [14:0] vram_addr,
+    output wire [31:0] vram_wrdata,
+    output wire  [7:0] vram_wrnibblesel,
+    output wire        vram_write,
+    input  wire [31:0] vram_rddata_ext,
 
     // SPI interface
     output wire       spi_sck,
@@ -30,7 +44,10 @@ module top(
     // Audio output
     output wire       audio_lrck,
     output wire       audio_bck,
-    output wire       audio_data);
+    output wire       audio_data,
+    // karabas: the PSG + PCM mix before the I2S serialiser (signed 16 bit, the 17-bit sum >> 1)
+    output wire [15:0] audio_left,
+    output wire [15:0] audio_right);
 
     //////////////////////////////////////////////////////////////////////////
     // Synchronize external asynchronous reset signal to clk25 domain
@@ -165,7 +182,7 @@ module top(
     wire [7:0] spi_rxdata;
 
     reg [7:0] rddata;
-    always @* case (extbus_a)
+    always @* case (extbus_rdaddr)   // karabas: was extbus_a
         5'h00: rddata = vram_addr_select_r ? vram_addr_1_r[7:0] : vram_addr_0_r[7:0];
         5'h01: rddata = vram_addr_select_r ? vram_addr_1_r[15:8] : vram_addr_0_r[15:8];
         5'h02: rddata = vram_addr_select_r
@@ -237,22 +254,12 @@ module top(
 
     wire bus_read  = !extbus_cs_n &&  extbus_wr_n && !extbus_rd_n;
     wire bus_write = !extbus_cs_n && !extbus_wr_n;
-    assign extbus_d = bus_read ? rddata : 8'bZ;
+    assign extbus_rddata = rddata;   // karabas: sampled by the CPU side late in its cycle
 
-    // Capture address / write-data at end of write cycle
-    reg [4:0] rdaddr_r;
-    reg [4:0] wraddr_r;
-    reg [7:0] wrdata_r;
-
-    always @(negedge bus_write) begin
-        wrdata_r <= extbus_d;
-    end
-    always @(posedge bus_write) begin
-        wraddr_r <= extbus_a;
-    end
-    always @(posedge bus_read) begin
-        rdaddr_r <= extbus_a;
-    end
+    // karabas: address / write data held outside (in place of the strobe-edge latches)
+    wire [4:0] rdaddr_r = extbus_rdaddr;
+    wire [4:0] wraddr_r = extbus_wraddr;
+    wire [7:0] wrdata_r = extbus_wrdata;
 
     // Synchronize read and write signals
     reg [2:0] bus_read_r;
@@ -711,7 +718,14 @@ module top(
         .if3_addr(spr_addr),
         .if3_rddata(spr_rddata),
         .if3_strobe(spr_strobe),
-        .if3_ack(spr_ack));
+        .if3_ack(spr_ack),
+
+        // karabas: main_ram outside
+        .ram_addr(vram_addr),
+        .ram_wrdata(vram_wrdata),
+        .ram_wrnibblesel(vram_wrnibblesel),
+        .ram_write(vram_write),
+        .ram_rddata(vram_rddata_ext));
 
     //////////////////////////////////////////////////////////////////////////
     // Renderers
@@ -944,7 +958,7 @@ module top(
     wire       next_frame;
     wire       composer_display_current_field;
 
-    wire       dc_interlaced = video_output_mode_r[1];
+    wire       dc_interlaced = 1'b0;   // karabas: always the VGA timing (no composite / 15 kHz RGB outputs)
 
     composer composer(
         .rst(reset),
@@ -1023,31 +1037,20 @@ module top(
     wire       video_rgb_vsync;
     wire [5:0] video_composite_chroma2 = chroma_disable_r ? 6'd0 : video_composite_chroma;
 
-    video_composite video_composite(
-        .rst(reset),
-        .clk(clk),
-
-        // Line buffer / palette interface
-        .palette_rgb_data(palette_rgb_data[11:0]),
-        .interlace(line_interlace_mode_r),
-
-        .next_frame(video_composite_next_frame),
-        .next_line(video_composite_next_line),
-        .next_pixel(video_composite_display_next_pixel),
-        .vblank_pulse(video_composite_vblank_pulse),
-        .current_field(composer_display_current_field),
-
-        // Composite interface
-        .luma(video_composite_luma),
-        .chroma(video_composite_chroma),
-
-        // RGB interface
-        .rgb_r(video_rgb_r),
-        .rgb_g(video_rgb_g),
-        .rgb_b(video_rgb_b),
-        .rgb_sync_n(video_rgb_sync_n),
-        .rgb_hsync(video_rgb_hsync),
-        .rgb_vsync(video_rgb_vsync));
+    // karabas: no composite / RGB 15 kHz encoder (NTSC modulator on Lattice DSPs): always VGA timing
+    assign video_composite_next_frame = 1'b0;
+    assign video_composite_next_line = 1'b0;
+    assign video_composite_display_next_pixel = 1'b0;
+    assign video_composite_vblank_pulse = 1'b0;
+    assign composer_display_current_field = 1'b0;
+    assign video_composite_luma = 6'd0;
+    assign video_composite_chroma = 6'd0;
+    assign video_rgb_r = 4'd0;
+    assign video_rgb_g = 4'd0;
+    assign video_rgb_b = 4'd0;
+    assign video_rgb_sync_n = 1'b1;
+    assign video_rgb_hsync = 1'b1;
+    assign video_rgb_vsync = 1'b1;
 
     //////////////////////////////////////////////////////////////////////////
     // VGA video
@@ -1059,6 +1062,7 @@ module top(
 
     wire [3:0] video_vga_r, video_vga_g, video_vga_b;
     wire       video_vga_hsync, video_vga_vsync;
+    wire       video_vga_de;   // karabas
 
     video_vga video_vga(
         .rst(reset),
@@ -1077,59 +1081,32 @@ module top(
         .vga_g(video_vga_g),
         .vga_b(video_vga_b),
         .vga_hsync(video_vga_hsync),
-        .vga_vsync(video_vga_vsync));
+        .vga_vsync(video_vga_vsync),
+        .vga_de(video_vga_de));   // karabas
 
     //////////////////////////////////////////////////////////////////////////
     // Video output selection
     //////////////////////////////////////////////////////////////////////////
-    assign next_frame   = video_output_mode_r[1] ? video_composite_next_frame         : video_vga_next_frame;
-    assign next_line    = video_output_mode_r[1] ? video_composite_next_line          : video_vga_next_line;
-    assign next_pixel   = video_output_mode_r[1] ? video_composite_display_next_pixel : video_vga_display_next_pixel;
-    assign vblank_pulse = video_output_mode_r[1] ? video_composite_vblank_pulse       : video_vga_vblank_pulse;
+    // karabas: always the VGA timing and syncs; video_output_mode 0 (off) = black,
+    // modes 2 / 3 (composite, RGB 15 kHz) are shown as VGA (no such outputs on the boards)
+    assign next_frame   = video_vga_next_frame;
+    assign next_line    = video_vga_next_line;
+    assign next_pixel   = video_vga_display_next_pixel;
+    assign vblank_pulse = video_vga_vblank_pulse;
 
-    always @(posedge clk) case (video_output_mode_r)
-        2'b01: begin
-            vga_r     <= video_vga_r;
-            vga_g     <= video_vga_g;
-            vga_b     <= video_vga_b;
-            vga_hsync <= video_vga_hsync;
-            vga_vsync <= video_vga_vsync;
-        end
-
-        2'b10: begin
-            vga_r     <= video_composite_luma[5:2];
-            vga_g     <= {video_composite_luma[1:0], video_composite_chroma2[5:4]};
-            vga_b     <= video_composite_chroma2[3:0];
-            vga_hsync <= 0;
-            vga_vsync <= 0;
-        end
-
-        2'b11: begin
-            vga_r     <= video_rgb_r;
-            vga_g     <= video_rgb_g;
-            vga_b     <= video_rgb_b;
-            if (chroma_disable_r) begin
-                vga_hsync <= video_rgb_hsync;
-                vga_vsync <= video_rgb_vsync;
-            end else begin
-                vga_hsync <= video_rgb_sync_n;
-                vga_vsync <= 1'b0;
-            end
-        end
-
-        default: begin
-            vga_r     <= 0;
-            vga_g     <= 0;
-            vga_b     <= 0;
-            vga_hsync <= 0;
-            vga_vsync <= 0;
-        end
-    endcase
+    always @(posedge clk) begin
+        vga_r     <= (video_output_mode_r != 2'b00) ? video_vga_r : 4'd0;
+        vga_g     <= (video_output_mode_r != 2'b00) ? video_vga_g : 4'd0;
+        vga_b     <= (video_output_mode_r != 2'b00) ? video_vga_b : 4'd0;
+        vga_hsync <= video_vga_hsync;
+        vga_vsync <= video_vga_vsync;
+        vga_de    <= video_vga_de;
+    end
 
     //////////////////////////////////////////////////////////////////////////
     // FPGA reconfiguration
     //////////////////////////////////////////////////////////////////////////
-`ifndef __ICARUS__
+`ifdef VERA_LATTICE   // karabas: no WARMBOOT (Lattice reconfiguration)
     WARMBOOT warmboot(
         .S1(1'b0),
         .S0(1'b0),
@@ -1189,7 +1166,9 @@ module top(
         // I2S audio output
         .i2s_lrck(audio_lrck),
         .i2s_bck(audio_bck),
-        .i2s_data(audio_data));
+        .i2s_data(audio_data),
+        .mix_left(audio_left),     // karabas
+        .mix_right(audio_right));
 
 
     //////////////////////////////////////////////////////////////////////////

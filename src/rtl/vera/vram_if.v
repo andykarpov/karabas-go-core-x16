@@ -33,24 +33,19 @@ module vram_if(
     input  wire [14:0] if3_addr,
     output wire [31:0] if3_rddata,
     input  wire        if3_strobe,
-    output reg         if3_ack) /* synthesis syn_hier = "hard" */;
+    output reg         if3_ack,
+
+    // karabas: main_ram outside (on the board SRAM)
+    output reg  [14:0] ram_addr,
+    output reg  [31:0] ram_wrdata,
+    output reg   [7:0] ram_wrnibblesel,
+    output wire        ram_write,
+    input  wire [31:0] ram_rddata) /* synthesis syn_hier = "hard" */;
 
     //////////////////////////////////////////////////////////////////////////
     // Main RAM 128kB (32k x 32)
     //////////////////////////////////////////////////////////////////////////
-    reg  [14:0] ram_addr;
-    reg  [31:0] ram_wrdata;
-    reg   [7:0] ram_wrnibblesel;
-    wire [31:0] ram_rddata;
-    wire        ram_write;
-
-    main_ram main_ram(
-        .clk(clk),
-        .bus_addr(ram_addr),
-        .bus_wrdata(ram_wrdata),
-        .bus_wrnibblesel(ram_wrnibblesel),
-        .bus_rddata(ram_rddata),
-        .bus_write(ram_write));
+    // karabas: main_ram is outside (ports above)
 
     //////////////////////////////////////////////////////////////////////////
     // Priority memory access

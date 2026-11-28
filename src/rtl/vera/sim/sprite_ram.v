@@ -1,6 +1,7 @@
 //`default_nettype none
 
 module sprite_ram(
+    input  wire        rst_i,      // karabas: the port of the Lattice IP (unused)
     input  wire        wr_clk_i,
     input  wire        rd_clk_i,
     input  wire        wr_clk_en_i,
@@ -30,33 +31,7 @@ module sprite_ram(
 
     initial begin: INIT
         integer i;
-        for (i=0; i<256; i=i+1) begin
-            mem[i] = 0;
-        end
-
-        mem[2][11:0]  = 'h100;   // addr
-        mem[2][15]    = 1;       // mode
-        mem[2][25:16] = 10'd60;  // x
-        mem[3][9:0]   = 10'd3;   // y
-        mem[3][16]    = 0;       // hflip
-        mem[3][17]    = 0;       // vflip
-        mem[3][19:18] = 3'd1;    // z
-        mem[3][23:20] = 0;       // collision mask
-        mem[3][27:24] = 0;       // palette offset
-        mem[3][29:28] = 2'd2;    // width
-        mem[3][31:30] = 2'd1;    // height
-
-        // mem[10][9:0]   = 10'd200; // x
-        // mem[10][10]    = 0;      // hflip
-        // mem[10][11]    = 0;      // vflip
-        // mem[10][15:12] = 0;      // palette_offset
-        // mem[10][24:16] = 9'd5;   // y
-        // mem[10][25]    = 1;      // mode
-        // mem[10][27:26] = 3'd1;   // z
-        // mem[10][43:32] = 'h100;  // addr
-        // mem[10][45:44] = 4'd2;   // width
-        // mem[10][47:46] = 4'd1;   // height
-
+        for (i=0; i<256; i=i+1) mem[i] = 0;   // karabas: zero as the VERA bitstream (generated/sprite_ram_init.mem), no test sprites
     end
 
 endmodule

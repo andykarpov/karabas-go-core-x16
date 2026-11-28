@@ -26,7 +26,10 @@ module audio(
     // I2S audio output
     output wire        i2s_lrck,
     output wire        i2s_bck,
-    output wire        i2s_data);
+    output wire        i2s_data,
+    // karabas: the mix for the board (I2S / HDMI of the core)
+    output wire [15:0] mix_left,
+    output wire [15:0] mix_right);
 
     wire        next_sample;
     wire [15:0] psg_left;
@@ -92,6 +95,8 @@ module audio(
     wire [16:0] mix_l = psg_l + pcm_l;
     wire [16:0] mix_r = psg_r + pcm_r;
 
+    assign mix_left  = mix_l[16:1];   // karabas
+    assign mix_right = mix_r[16:1];   // karabas
     wire [23:0] left_data = {mix_l, 7'b0};
     wire [23:0] right_data = {mix_r, 7'b0};
 

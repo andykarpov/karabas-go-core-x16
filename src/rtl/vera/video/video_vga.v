@@ -17,7 +17,8 @@ module video_vga(
     output reg   [3:0] vga_g,
     output reg   [3:0] vga_b,
     output reg         vga_hsync,
-    output reg         vga_vsync);
+    output reg         vga_vsync,
+    output reg         vga_de);   // karabas: active, aligned with vga_r/g/b
 
     assign next_pixel = 1'b1;
 
@@ -84,6 +85,7 @@ module video_vga(
             vga_b <= 4'd0;
             vga_hsync <= 1;
             vga_vsync <= 1;
+            vga_de <= 0;   // karabas
 
         end else begin
             if (active_r[1]) begin
@@ -98,6 +100,7 @@ module video_vga(
 
             vga_hsync <= ~hsync_r[1];
             vga_vsync <= ~vsync_r[1];
+            vga_de <= active_r[1];   // karabas
         end
     end
 
