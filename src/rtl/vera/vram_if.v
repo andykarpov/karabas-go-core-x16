@@ -40,7 +40,9 @@ module vram_if(
     output reg  [31:0] ram_wrdata,
     output reg   [7:0] ram_wrnibblesel,
     output wire        ram_write,
-    input  wire [31:0] ram_rddata) /* synthesis syn_hier = "hard" */;
+    input  wire [31:0] ram_rddata,
+    output wire        ram_req,      // karabas: an access is granted this clock (latched at the next edge)
+    input  wire        ram_busy) /* synthesis syn_hier = "hard" */;   // karabas: no grants to if1..if3
 
     //////////////////////////////////////////////////////////////////////////
     // Main RAM 128kB (32k x 32)
@@ -138,19 +140,21 @@ module vram_if(
             ram_addr     = if0_addr[16:2];
             if0_ack_next = 1'b1;
 
-        end else if (if1_strobe) begin
+        end else if (if1_strobe && !ram_busy) begin   // karabas: ram_busy
             ram_addr     = if1_addr;
             if1_ack_next = 1'b1;
 
-        end else if (if2_strobe) begin
+        end else if (if2_strobe && !ram_busy) begin   // karabas
             ram_addr     = if2_addr;
             if2_ack_next = 1'b1;
 
-        end else if (if3_strobe) begin
+        end else if (if3_strobe && !ram_busy) begin   // karabas
             ram_addr     = if3_addr;
             if3_ack_next = 1'b1;
         end
     end
+
+    assign ram_req = if0_ack_next | if1_ack_next | if2_ack_next | if3_ack_next;   // karabas
 
     always @(posedge clk) begin
         if0_ack <= if0_ack_next;

@@ -34,6 +34,8 @@ module top(
     output wire  [7:0] vram_wrnibblesel,
     output wire        vram_write,
     input  wire [31:0] vram_rddata_ext,
+    output wire        vram_req,      // karabas: an access this clock (reads are only valid for it)
+    input  wire        vram_busy,     // karabas: the SRAM shim finishes a part-byte write: hold if1..if3
 
     // SPI interface
     output wire       spi_sck,
@@ -725,7 +727,9 @@ module top(
         .ram_wrdata(vram_wrdata),
         .ram_wrnibblesel(vram_wrnibblesel),
         .ram_write(vram_write),
-        .ram_rddata(vram_rddata_ext));
+        .ram_rddata(vram_rddata_ext),
+        .ram_req(vram_req),
+        .ram_busy(vram_busy));
 
     //////////////////////////////////////////////////////////////////////////
     // Renderers

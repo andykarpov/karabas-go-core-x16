@@ -73,3 +73,4 @@ src/measure/
 src/xst_run.log
 src/sim/build/
 src/xst_kh/
+src/sim/tests/*.o
