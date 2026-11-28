@@ -1957,6 +1957,7 @@ module x16_machine (
 	mem_wdata,
 	mem_rdata,
 	mem_ready,
+	cpu_phase,
 	vram_addr,
 	vram_wrdata,
 	vram_wrnibblesel,
@@ -2019,6 +2020,7 @@ module x16_machine (
 	output reg [7:0] mem_wdata;
 	input wire [7:0] mem_rdata;
 	input wire mem_ready;
+	output wire [3:0] cpu_phase;
 	output wire [14:0] vram_addr;
 	output wire [31:0] vram_wrdata;
 	output wire [7:0] vram_wrnibblesel;
@@ -2071,6 +2073,7 @@ module x16_machine (
 	reg [3:0] phase = 4'd0;
 	always @(posedge clk_sys) phase <= (phase == 4'd11 ? 4'd0 : phase + 4'd1);
 	wire cpu_ce = phase == 4'd11;
+	assign cpu_phase = phase;
 	wire phi2 = phase >= 4'd5;
 	reg cycle_ok = 1'b1;
 	always @(posedge clk_sys)
@@ -2233,8 +2236,8 @@ module x16_machine (
 	wire mem_wr = ~cpu_rwn & ((lowram_cs | hi_ram_cs) | ((kernal_cs & cart_bank) & cart_writable));
 	always @(posedge clk_sys) begin
 		mem_req <= 1'b0;
-		if (phase == 4'd2) begin
-			mem_req <= mem_cs;
+		if (phase == 4'd1) begin
+			mem_req <= mem_cs & cpu_reset_n;
 			mem_we <= mem_wr;
 			mem_wdata <= cpu_do;
 			mem_addr <= (kernal_cs ? {3'b001, eff_rom_bank, cpu_a[13:0]} : (hi_ram_cs ? {4'b0000, ram_bank_r, cpu_a[12:0]} : {9'b010000000, cpu_a}));

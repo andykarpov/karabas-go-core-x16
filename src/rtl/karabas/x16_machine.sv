@@ -17,9 +17,10 @@
 //   0x400000 + {rom_bank, a[13:0]}  ROM banks 0-15 (system ROM, read only), 16-31 read $FF (not
 //                                   requested), 32-255 cartridge (writes per cart_wmask)
 //   0x800000 + a[15:0]              low RAM ($0000-$9EFF)
-//   mem_req: one clock in phase 2 with mem_addr / mem_we / mem_wdata (held until phase 11);
-//   mem_rdata must be valid from phase 8 to the end of phase 11. mem_ready (sampled in phase 4):
-//   0 = this cycle is repeated (the CPU waits one cycle).
+//   mem_req: one clock in phase 2 (registered at the end of phase 1: the CPU address settles in
+//   ~17 ns) with mem_addr / mem_we / mem_wdata (held until the next request); mem_rdata must be valid
+//   from phase 9 to the end of phase 11. mem_ready (sampled in phase 4): 0 = this cycle is repeated
+//   (the CPU waits one cycle). cpu_phase tells the memory where the cycle is (also without a request).
 //
 // VRAM: the main_ram port of VERA (vram_*) in clk_vera, outside (x16_vram_sram on the SRAM).
 // SD: sd_img = 0: VERA's own SPI (spi_*) to a card; 1: $9F3E / $9F3F are answered here and the
@@ -44,6 +45,7 @@ module x16_machine (
     output reg   [7:0] mem_wdata,
     input  wire  [7:0] mem_rdata,
     input  wire        mem_ready,
+    output wire  [3:0] cpu_phase,
 
     // VRAM (clk_vera): VERA main_ram, 32K x 32
     output wire [14:0] vram_addr,
@@ -116,6 +118,7 @@ module x16_machine (
     reg [3:0] phase = 4'd0;
     always @(posedge clk_sys) phase <= (phase == 4'd11) ? 4'd0 : phase + 4'd1;
     wire cpu_ce = (phase == 4'd11);
+    assign cpu_phase = phase;
     wire phi2   = (phase >= 4'd5);
 
     reg  cycle_ok = 1'b1;                       // mem_ready of this cycle (phase 4)
@@ -280,8 +283,8 @@ module x16_machine (
     wire mem_wr = ~cpu_rwn & (lowram_cs | hi_ram_cs | (kernal_cs & cart_bank & cart_writable));
     always @(posedge clk_sys) begin
         mem_req <= 1'b0;
-        if (phase == 4'd2) begin                 // every cycle (a repeated one asks again)
-            mem_req   <= mem_cs;
+        if (phase == 4'd1) begin                 // every cycle (a repeated one asks again)
+            mem_req   <= mem_cs & cpu_reset_n;
             mem_we    <= mem_wr;
             mem_wdata <= cpu_do;
             mem_addr  <= kernal_cs ? {3'b001, eff_rom_bank, cpu_a[13:0]}       // 0x400000

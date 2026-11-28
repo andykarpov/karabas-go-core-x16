@@ -20,7 +20,10 @@
 // its reads see the pending bytes.
 //
 // The pads: sram_a, sram_dq_o / sram_dq_oe, sram_oe_n are registered here (pack them into the
-// IOBs); sram_we_slot[1:0] = 1 asks the top for a WE pulse of that byte lane in this slot pair;
+// IOBs); sram_we_slot[1:0] = 1 asks the top for a WE pulse of that byte lane in this slot pair: the top
+// makes it with an ODDR2 (DDR_ALIGNMENT C0) on clk100, D0 = ~sram_we_slot, D1 = ~sram_we_next: WE low
+// from the middle of the first clock of the pair to the middle of the second (10 ns, ending 5 ns
+// before the address changes);
 // sram_dq_i is the pad: it is registered here in sram_cap (pack it into the IOBs) at E2 and E0'
 // only (clock enable), so sram_cap holds each word for 2 clk100 periods.
 
@@ -44,6 +47,7 @@ module x16_vram_sram (
     output reg         sram_dq_oe = 1'b0,
     output reg         sram_oe_n = 1'b1,
     output reg   [1:0] sram_we_slot = 2'b00,
+    output wire  [1:0] sram_we_next,          // what sram_we_slot gets at the next edge (the WE ODDR2)
     input  wire [15:0] sram_dq_i
 );
 
@@ -108,12 +112,18 @@ assign v_rddata = {r_fwd && r_be[3] ? pend_word[31:24] : rd_now[31:24],
                    r_fwd && r_be[0] ? pend_word[7:0]   : rd_now[7:0]};
 
 
+assign sram_we_next = reset ? 2'b00 :
+                      start ? ((v_req && v_write && !v_partial) ? full_b[1:0] :
+                               (!v_req && pend && pend_ready)   ? pend_be[1:0] : 2'b00) :
+                      (slot == 2'd1 && (w_op == 2'd2 || w_op == 2'd3)) ? w_be[3:2] : 2'b00;
+
+always @(posedge clk100) sram_we_slot <= sram_we_next;
+
 always @(posedge clk100) begin
     if (reset) begin
         w_op <= 2'd0; pend <= 1'b0; pend_ready <= 1'b0;
-        sram_dq_oe <= 1'b0; sram_oe_n <= 1'b1; sram_we_slot <= 2'b00;
+        sram_dq_oe <= 1'b0; sram_oe_n <= 1'b1;
     end else begin
-        sram_we_slot <= 2'b00;
         if (start || slot == 2'd1) sram_cap <= sram_dq_i;       // E0' / E2: the pad register
         if (slot == 2'd2) lo_word <= sram_cap;                   // E3: the low word
         if (slot == 2'd0 && r_rmw) begin                         // E1': the read of a part-byte write is in
@@ -150,10 +160,8 @@ always @(posedge clk100) begin
             sram_a <= {6'd0, (v_req ? v_addr : pend_addr), 1'b0};
             if (v_req && v_write && !v_partial) begin
                 sram_dq_o <= v_wrdata[15:0]; sram_dq_oe <= |full_b[1:0]; sram_oe_n <= 1'b1;
-                sram_we_slot <= full_b[1:0];
             end else if (!v_req && pend && pend_ready) begin
                 sram_dq_o <= pend_word[15:0]; sram_dq_oe <= |pend_be[1:0]; sram_oe_n <= 1'b1;
-                sram_we_slot <= pend_be[1:0];
             end else begin
                 sram_dq_oe <= 1'b0; sram_oe_n <= 1'b0;   // read (or idle: a harmless read)
             end
@@ -161,7 +169,6 @@ always @(posedge clk100) begin
             sram_a  <= {6'd0, w_addr, 1'b1};
             if (w_op == 2'd2 || w_op == 2'd3) begin
                 sram_dq_o <= w_data[31:16]; sram_dq_oe <= |w_be[3:2]; sram_oe_n <= 1'b1;
-                sram_we_slot <= w_be[3:2];
             end else begin
                 sram_dq_oe <= 1'b0; sram_oe_n <= 1'b0;
             end
