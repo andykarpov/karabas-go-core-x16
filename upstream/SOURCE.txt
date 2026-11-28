@@ -1,0 +1,7 @@
+Imported 2026-11-28 without changes (changes later marked "karabas:"):
+- src/rtl/vera/        X16Community/vera-module 6e8bea6 (2025-01-06, VERA 48.0.1), fpga/source without generated/, tools/, testbenches. MIT.
+- src/rtl/x16/         vinej/X16_Mister 3a22474 (2026-07-24, v1.4) rtl/*.sv (glue: VIA, SMC, RTC, 16550, SNES, cart / NVRAM backers, SPI master). MIT.
+- src/rtl/cpu/p65c816/ vinej/X16_Mister 3a22474 rtl/cpu/65C816_x16 (P65C816 of srg320 / SNES_MiSTer, GPL-3, with vinej's X16 changes).
+- src/rtl/cpu/mj65c02/ vinej/X16_Mister 3a22474 rtl/cpu/mj65c02 (MJoergen/65c02, MIT, VHDL-93 port by vinej, see PROVENANCE.md).
+- src/rtl/ikaopm/      ika-musume/IKAOPM 08a5b40 (2024-08-31) src/. BSD-2.
+- upstream/x16_mister/ vinej/X16_Mister 3a22474: the MiSTer top x16.sv, README, LICENSE, files.qip, x16.sdc, vera_2.md: reference only, not built.
