@@ -45,6 +45,7 @@ module via65c22 (
     input  logic        cs,        // parent says "this access is mine"
     input  logic        rwn,       // 1 = read, 0 = write
     input  logic        enable,    // CPU enable -- gates one-shot side effects
+    input  logic        ce,        // karabas: one clock per CPU cycle (PHI2): the timers count it
     input  logic  [3:0] addr,
     input  logic  [7:0] di,        // CPU write data
     output logic  [7:0] do_o,      // CPU read data (combinational)
@@ -199,6 +200,7 @@ module via65c22 (
             // Counts every cpu_clk.  When it reaches 0xFFFF after underflow,
             // raise IFR[6].  Free-run (ACR[6]=1) reloads from latch; one-shot
             // (ACR[6]=0) stops.
+            if (ce) begin   // karabas: the timers count CPU cycles (clk is the 96 MHz clk_sys)
             if (t1_cnt_r == 16'h0000) begin
                 if (t1_running_r) ifr_r[6] <= 1'b1;
                 if (acr_r[6]) begin
@@ -224,6 +226,7 @@ module via65c22 (
             end else begin
                 t2_cnt_r <= t2_cnt_r - 16'h0001;
             end
+            end   // karabas: if (ce)
 
             // ---- Auto-set IFR bits from CA/CB edges -----------------------
             // (OR with anything that fired this cycle from timers above.)

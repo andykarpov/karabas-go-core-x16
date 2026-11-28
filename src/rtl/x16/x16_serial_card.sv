@@ -3,7 +3,11 @@ module x16_serial_card
     parameter integer CLK_HZ          = 8_000_000,
     // X16 serial card UARTs use a 14.7456 MHz crystal with /16 internal
     // prescale, so divisor 1 == 921600 baud and divisor 8 == 115200 baud.
-    parameter [15:0] DEFAULT_DIVISOR  = 16'd8
+    parameter [15:0] DEFAULT_DIVISOR  = 16'd8,
+    // karabas: clocks per bit = divisor * TICK_K / 65536 (TICK_K = CLK_HZ / (XTAL / 16) in Q16, a
+    // constant multiply in place of the run-time 48-bit division): 96 MHz with the 14.7456 MHz card
+    // crystal = 6826667; with a 16 MHz crystal (the X16 MIDI card, divisor 32 = 31250 baud) = 6291456
+    parameter integer TICK_K          = 6826667
 )
 (
     input  wire       clk,
@@ -52,13 +56,13 @@ module x16_serial_card
     reg        rx_meta, rx_sync, rx_prev;
 
     reg        tx_busy;
-    reg [15:0] tx_ticks;
+    reg [23:0] tx_ticks;   // karabas: 24 bit (96 MHz clk)
     reg [3:0]  tx_bits_left;
     reg [11:0] tx_shift;
     reg        tx_line;
 
     reg        rx_busy;
-    reg [15:0] rx_ticks;
+    reg [23:0] rx_ticks;   // karabas: 24 bit
     reg [3:0]  rx_sample_idx;
     reg [7:0]  rx_shift;
     reg [3:0]  rx_data_bits;
@@ -79,7 +83,7 @@ module x16_serial_card
     wire current_parity_stick = lcr[5];
 
     wire [15:0] effective_divisor = (divisor == 16'd0) ? 16'd1 : divisor;
-    wire [15:0] bit_ticks_now = bit_ticks(effective_divisor);
+    wire [23:0] bit_ticks_now = bit_ticks(effective_divisor);   // karabas: 24 bit
 
     // MiSTer's internal modem/TCP bridge doesn't reliably present CTS to the
     // guest core, and ROMTERM may refuse to transmit when it sees CTS low.
@@ -118,17 +122,14 @@ module x16_serial_card
     assign uart_rts = loopback ? 1'b1 : ~mcr[1];
     assign uart_dtr = loopback ? 1'b1 : ~mcr[0];
 
-    function [15:0] bit_ticks;
+    // karabas: divisor * TICK_K >> 16 (was (div * CLK_HZ + 460800) / 921600, a run-time division)
+    function [23:0] bit_ticks;
         input [15:0] div;
         reg [47:0] scaled;
         begin
-            // Match the X16 dual-UART card timing:
-            // baud = 14.7456 MHz / (16 * divisor) = 921600 / divisor
-            // so clocks/bit = CLK_HZ * divisor / 921600.
-            scaled = (div * CLK_HZ) + 48'd460800;
-            scaled = scaled / 48'd921600;
-            bit_ticks = scaled[15:0];
-            if (scaled == 48'd0) bit_ticks = 16'd1;
+            scaled = div * TICK_K + 48'd32768;
+            bit_ticks = scaled[39:16];
+            if (scaled[47:16] == 32'd0) bit_ticks = 24'd1;
         end
     endfunction
 
@@ -234,12 +235,12 @@ module x16_serial_card
             rx_sync        <= 1'b1;
             rx_prev        <= 1'b1;
             tx_busy        <= 1'b0;
-            tx_ticks       <= 16'd0;
+            tx_ticks       <= 24'd0;
             tx_bits_left   <= 4'd0;
             tx_shift       <= 12'hFFF;
             tx_line        <= 1'b1;
             rx_busy        <= 1'b0;
-            rx_ticks       <= 16'd0;
+            rx_ticks       <= 24'd0;
             rx_sample_idx  <= 4'd0;
             rx_shift       <= 8'h00;
             rx_data_bits   <= 4'd8;
@@ -346,8 +347,8 @@ module x16_serial_card
                 tx_rd_ptr    <= tx_rd_ptr + 4'd1;
                 tx_count     <= tx_count - 5'd1;
             end else if (tx_busy) begin
-                if (tx_ticks != 16'd0) begin
-                    tx_ticks <= tx_ticks - 16'd1;
+                if (tx_ticks != 24'd0) begin
+                    tx_ticks <= tx_ticks - 24'd1;
                 end else begin
                     tx_shift <= {1'b1, tx_shift[11:1]};
                     tx_bits_left <= tx_bits_left - 4'd1;
@@ -374,8 +375,8 @@ module x16_serial_card
                     rx_parity_stick <= current_parity_stick;
                     rx_calc_parity  <= 1'b0;
                 end
-            end else if (rx_ticks != 16'd0) begin
-                rx_ticks <= rx_ticks - 16'd1;
+            end else if (rx_ticks != 24'd0) begin
+                rx_ticks <= rx_ticks - 24'd1;
             end else begin
                 if (rx_sample_idx < rx_data_bits) begin
                     rx_shift[rx_sample_idx] <= rx_sync;
