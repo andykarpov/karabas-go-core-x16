@@ -17,9 +17,10 @@
 //   0x400000 + {rom_bank, a[13:0]}  ROM banks 0-15 (system ROM, read only), 16-31 read $FF (not
 //                                   requested), 32-255 cartridge (writes per cart_wmask)
 //   0x800000 + a[15:0]              low RAM ($0000-$9EFF)
-//   mem_req: one clock in phase 2 with mem_addr / mem_we / mem_wdata (held until phase 11);
-//   mem_rdata must be valid from phase 8 to the end of phase 11. mem_ready (sampled in phase 4):
-//   0 = this cycle is repeated (the CPU waits one cycle).
+//   mem_req: one clock in phase 2 (registered at the end of phase 1: the CPU address settles in
+//   ~17 ns) with mem_addr / mem_we / mem_wdata (held until the next request); mem_rdata must be valid
+//   from phase 9 to the end of phase 11. mem_ready (sampled in phase 4): 0 = this cycle is repeated
+//   (the CPU waits one cycle). cpu_phase tells the memory where the cycle is (also without a request).
 //
 // VRAM: the main_ram port of VERA (vram_*) in clk_vera, outside (x16_vram_sram on the SRAM).
 // SD: sd_img = 0: VERA's own SPI (spi_*) to a card; 1: $9F3E / $9F3F are answered here and the
@@ -44,6 +45,7 @@ module x16_machine (
     output reg   [7:0] mem_wdata,
     input  wire  [7:0] mem_rdata,
     input  wire        mem_ready,
+    output wire  [3:0] cpu_phase,
 
     // VRAM (clk_vera): VERA main_ram, 32K x 32
     output wire [14:0] vram_addr,
@@ -116,6 +118,7 @@ module x16_machine (
     reg [3:0] phase = 4'd0;
     always @(posedge clk_sys) phase <= (phase == 4'd11) ? 4'd0 : phase + 4'd1;
     wire cpu_ce = (phase == 4'd11);
+    assign cpu_phase = phase;
     wire phi2   = (phase >= 4'd5);
 
     reg  cycle_ok = 1'b1;                       // mem_ready of this cycle (phase 4)
@@ -154,13 +157,18 @@ module x16_machine (
     // ========================================================================
     // CPU
     // ========================================================================
-    wire [15:0] cpu_a;
+    // the CPU outputs (raw: combinational from the CPU registers, settled ~17 ns after cpu_en) and the
+    // bus of the machine: the same registered at the end of phase 1 (as a real bus: the machine never
+    // sees the CPU combinationally, so no path runs from the machine through the CPU back into it;
+    // only the memory request below takes the raw address, also at the end of phase 1)
+    wire [15:0] raw_a;
+    wire  [7:0] raw_do;
+    wire        raw_rwn, raw_vpb, raw_bus_valid;
+    reg  [15:0] cpu_a = 16'd0;
+    reg   [7:0] cpu_do = 8'd0;
+    reg         cpu_rwn = 1'b1, cpu_vpb = 1'b1, cpu_bus_valid = 1'b0;
     wire  [7:0] cpu_di;
-    wire  [7:0] cpu_do;
-    wire        cpu_rwn;
     wire        cpu_sync;
-    wire        cpu_vpb;
-    wire        cpu_bus_valid;
 
     wire vera_irq_n, via1_irq_n, via2_irq_n, ym_irq_n;
     reg  [1:0] vera_irq_sync = 2'b11;
@@ -224,13 +232,18 @@ module x16_machine (
         .bus_valid(bv02)
     );
 
-    assign cpu_a         = cpu02_sel ? a02    : a816;
-    assign cpu_do        = cpu02_sel ? do02   : do816;
-    assign cpu_rwn       = cpu02_sel ? rwn02  : rwn816;
+    assign raw_a         = cpu02_sel ? a02    : a816;
+    assign raw_do        = cpu02_sel ? do02   : do816;
+    assign raw_rwn       = cpu02_sel ? rwn02  : rwn816;
     assign cpu_sync      = cpu02_sel ? sync02 : sync816;
     assign cpu_pc        = cpu02_sel ? pc02   : pc816;
-    assign cpu_vpb       = cpu02_sel ? 1'b1   : vpb816;
-    assign cpu_bus_valid = cpu02_sel ? bv02   : bv816;
+    assign raw_vpb       = cpu02_sel ? 1'b1   : vpb816;
+    assign raw_bus_valid = cpu02_sel ? bv02   : bv816;
+    always @(posedge clk_sys)
+        if (phase == 4'd1) begin
+            cpu_a <= raw_a; cpu_do <= raw_do; cpu_rwn <= raw_rwn;
+            cpu_vpb <= raw_vpb; cpu_bus_valid <= raw_bus_valid;
+        end
 
     // ========================================================================
     // Address decoding (as x16.sv)
@@ -270,23 +283,30 @@ module x16_machine (
                                   : ~cpu_vpb;
     wire [7:0] eff_rom_bank = vector_fetch ? 8'h00 : rom_bank_r;
     wire rom_open_sel = (eff_rom_bank[7:4] == 4'h1);   // banks 16-31: no ROM, $FF
-    wire cart_bank    = |eff_rom_bank[7:5];            // banks 32-255
-    wire cart_writable = cart_all_ram | cart_wmask[eff_rom_bank];
 
     // ========================================================================
     // Memory port
     // ========================================================================
-    wire mem_cs = lowram_cs | hi_ram_cs | (kernal_cs & ~rom_open_sel);
-    wire mem_wr = ~cpu_rwn & (lowram_cs | hi_ram_cs | (kernal_cs & cart_bank & cart_writable));
+    // the same decoding on the raw CPU outputs, for the request (taken at the end of phase 1)
+    wire r_valid   = raw_bus_valid | ~raw_rwn;
+    wire r_kernal  = r_valid & (raw_a[15:14] == 2'b11);
+    wire r_hiram   = r_valid & (raw_a[15:13] == 3'b101);
+    wire r_lowram  = r_valid & ~(raw_a[15:14] == 2'b11) & ~(raw_a[15:8] == 8'h9F) & ~(raw_a[15:13] == 3'b101);
+    wire r_vector  = cpu02_sel ? (raw_rwn & (raw_a[15:3] == 13'b1111_1111_1111_1)
+                                          & (raw_a[2:0] != 3'b000) & (raw_a[2:0] != 3'b001))
+                               : ~raw_vpb;
+    wire [7:0] r_bank = r_vector ? 8'h00 : rom_bank_r;
+    wire mem_cs = r_lowram | r_hiram | (r_kernal & (r_bank[7:4] != 4'h1));
+    wire mem_wr = ~raw_rwn & (r_lowram | r_hiram | (r_kernal & (|r_bank[7:5]) & (cart_all_ram | cart_wmask[r_bank])));
     always @(posedge clk_sys) begin
         mem_req <= 1'b0;
-        if (phase == 4'd2) begin                 // every cycle (a repeated one asks again)
-            mem_req   <= mem_cs;
+        if (phase == 4'd1) begin                 // every cycle (a repeated one asks again)
+            mem_req   <= mem_cs & cpu_reset_n;
             mem_we    <= mem_wr;
-            mem_wdata <= cpu_do;
-            mem_addr  <= kernal_cs ? {3'b001, eff_rom_bank, cpu_a[13:0]}       // 0x400000
-                       : hi_ram_cs ? {4'b0000, ram_bank_r, cpu_a[12:0]}         // 0x000000
-                       :             {9'b010000000, cpu_a};                     // 0x800000
+            mem_wdata <= raw_do;
+            mem_addr  <= r_kernal ? {3'b001, r_bank, raw_a[13:0]}           // 0x400000
+                       : r_hiram  ? {4'b0000, ram_bank_r, raw_a[12:0]}      // 0x000000
+                       :            {9'b010000000, raw_a};                  // 0x800000
         end
     end
 
