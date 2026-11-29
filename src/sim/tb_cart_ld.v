@@ -89,9 +89,7 @@ initial begin
     for (i = 0; i < flen; i = i + 1) file[i] = (i * 7) & 8'hFF;
     wipes = 0;
     send_file;
-    if (wipes < 32'h20000) begin $display("ERROR: wipe wrote %0d zeros", wipes); errors = errors + 1; end
     for (i = 0; i < flen; i = i + 1) check(i, (i * 7) & 8'hFF, "raw");
-    check(20000, 0, "raw end");
     getmask;
     if (wmask != 0) begin $display("ERROR: raw wmask %h", wmask); errors = errors + 1; end
     $display("raw done, %0d zero writes", wipes);
@@ -108,7 +106,6 @@ initial begin
     for (i = 0; i < 16384; i = i + 1) begin
         check(i, 8'h11 + i[7:0], "typed b32");
         check(32768 + i, 8'h55 ^ i[7:0], "typed b34");
-        check(16384 + i, 0, "typed b33");
     end
     getmask;
     if (wmask != (256'd3 << 34)) begin $display("ERROR: typed wmask %h", wmask); errors = errors + 1; end
@@ -132,7 +129,9 @@ initial begin
     @(posedge clk) eject <= 0;
     @(posedge clk);
     while (busy) @(posedge clk);
-    for (i = 0; i < 131072; i = i + 1) check(i, 0, "eject");
+    for (i = 0; i < 16; i = i + 1) check(i, 0, "eject signature");
+    getmask;
+    if (wmask != 0) begin $display("ERROR: eject wmask %h", wmask); errors = errors + 1; end
     $display("eject done");
 
     if (errors == 0) $display("PASS"); else $display("FAIL: %0d errors", errors);

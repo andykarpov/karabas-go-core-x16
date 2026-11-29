@@ -595,9 +595,24 @@ kg_pcm5102 #(.DIV_BITS(2)) dac (  // bck 3.1 MHz
 	.lrck(DAC_WS)
 );
 
-// the peaks of the mix to the mcu (the LED matrix / FT meters), in clk_bus: snd_* come from the other
-// family (TIG), the peaks are a level meter
-audio_peaks #(.PERIOD_BITS(19)) peaks (.clk(clk_bus), .audio_l(snd_l), .audio_r(snd_r), .cmd_wr(matrix_cmd_wr), .cmd(matrix_cmd));
+// the peaks of the mix to the mcu (the LED matrix / FT meters), in clk_bus. snd_* are in the other
+// family: a copy taken every 256 clk_vera clocks with a toggle, taken in clk_bus after the toggle came
+// through 2 FFs (the copy is stable then). Sampling snd_* straight tore the words: the ADC noise around
+// 0 (0000 <-> FFFF) gave false full-scale peaks with silence on the output.
+reg [7:0] pk_cnt = 8'd0;
+reg pk_t = 1'b0;
+reg [15:0] pk_vl = 16'd0, pk_vr = 16'd0;
+always @(posedge clk_vera) begin
+	pk_cnt <= pk_cnt + 8'd1;
+	if (pk_cnt == 8'd0) begin pk_vl <= snd_l; pk_vr <= snd_r; pk_t <= ~pk_t; end
+end
+reg [2:0] pk_s = 3'd0;
+reg [15:0] pk_l = 16'd0, pk_r = 16'd0;
+always @(posedge clk_bus) begin
+	pk_s <= { pk_s[1:0], pk_t };
+	if (pk_s[2] ^ pk_s[1]) begin pk_l <= pk_vl; pk_r <= pk_vr; end
+end
+audio_peaks #(.PERIOD_BITS(19)) peaks (.clk(clk_bus), .audio_l(pk_l), .audio_r(pk_r), .cmd_wr(matrix_cmd_wr), .cmd(matrix_cmd));
 
 // 48 kHz for hdmi_tx on clk_vera: + 6 per clock of 25 MHz, modulo 3125 (exact)
 reg [11:0] aud_acc = 12'd0;

@@ -1,7 +1,7 @@
 {
     "id": "x16",
     "name": "Commander X16",
-    "build": "26112904",
+    "build": "26112905",
     "visible": true,
     "type": "osd",
     "order": 33,
@@ -9,7 +9,7 @@
     "rtc_mode": 3,
     "roms": [],
     "boards": {
-        "minig": {"link": 2, "build": "26112904", "bitstream": "karabas_minig.bin"}
+        "minig": {"link": 2, "build": "26112905", "bitstream": "karabas_minig.bin"}
     },
     "osd": [
         {"type": "FL", "name": "ROM", "slot": 0, "extensions": ".bin,.rom", "dir": "/x16", "filename": "rom.bin", "autoload": 1},

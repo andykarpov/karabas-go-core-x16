@@ -3,9 +3,11 @@
 
 // karabas: the cartridge of the X16 (ROM banks 32-255, 3.5 MB of the SDRAM at 0x480000) from a file of
 // the loader of the firmware (an FL item), as x16emu -cart and cart_backer of vinej's MiSTer core:
-//   - at the start of a load (active rises) and on eject the whole cartridge space is zeroed (a cart
-//     without bank 32 must not leave the "CX16" boot signature of the one before it) and the
-//     writable mask cleared (ready low meanwhile: the firmware asks before each 512-byte packet);
+//   - at the start of a load (active rises) and on eject the writable mask is cleared (256 clocks) and
+//     bytes 0..15 of bank 32 zeroed (the "CX16" boot signature: a cart without bank 32, or none, must
+//     not boot the one before it); ready low meanwhile (the firmware asks before each 512-byte packet
+//     and gives up after 100 ms: zeroing all 3.5 MB, ~0.46 s, is too slow). The other banks keep what
+//     the cart before left there (a typed cart reads its absent banks as that, not as 0);
 //   - a typed .crt (makecart: "CX16 CARTRIDGE\r\n" magic, bank_info[224] at bytes 256..479, then a
 //     16 KB block for each bank with bank_info odd, in bank order): each block goes to its bank,
 //     bank_info > 1 (RAM / NVRAM) makes the bank writable (the RAM stays volatile, as x16emu);
@@ -71,7 +73,7 @@ reg in_pend = 1'b0;           // a byte to place
 reg [22:0] in_off = 23'd0;
 reg [7:0] in_data = 8'd0;
 
-assign ready = !wiping && !(active && !active_d);   // low from the start: the first packet waits for the wipe
+assign ready = !wiping && !zeroing && !(active && !active_d);   // low from the start: the first packet waits
 assign busy = active || wiping || zeroing || in_pend || s_wr || s_busy;
 
 wire can_wr = !s_wr && !s_busy;
@@ -90,13 +92,11 @@ always @(posedge clk) begin
         in_pend <= 1'b0; magic_ok <= 1'b1; typed <= 1'b0;
         pcnt <= 8'd0; pidx <= 8'd0; boff <= 14'd0;
     end else if (wiping) begin
-        if (can_wr) begin
-            s_wr <= 1'b1; s_addr <= {3'b001, 22'h080000 + wipe_a}; s_data <= 8'h00;
-            if (wipe_a[21:8] == 14'd0) begin              // the first 256 writes clear the mask too
-                wm_we <= 1'b1; wm_a <= wipe_a[7:0]; wm_d <= 1'b0;
-            end
-            if (wipe_a == CART_BYTES - 22'd1) wiping <= 1'b0;
-            wipe_a <= wipe_a + 22'd1;
+        // the mask, one bank per clock; then the signature (zeroing)
+        wm_we <= 1'b1; wm_a <= wipe_a[7:0]; wm_d <= 1'b0;
+        wipe_a <= wipe_a + 22'd1;
+        if (wipe_a[7:0] == 8'd255) begin
+            wiping <= 1'b0; zeroing <= 1'b1; wipe_a <= 22'd0;
         end
     end else begin
         // a new byte (taken in any state: one comes every 24 clocks or more, a write takes 12)
