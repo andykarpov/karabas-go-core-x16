@@ -523,9 +523,10 @@ ODDR2 oddr_adc (.Q(ADC_CLK), .C0(clk_vera), .C1(~clk_vera), .CE(1'b1), .D0(1'b1)
 function [15:0] sat16(input [17:0] v);
 	sat16 = (v[17:15] == 3'b000 || v[17:15] == 3'b111) ? v[15:0] : v[17] ? 16'h8000 : 16'h7FFF;
 endfunction
-// VERA / 2 + YM / 2 + ADC / 4 (all signed)
-wire [17:0] mix_l = { {3{vera_l[15]}}, vera_l[15:1] } + { {3{ym_lv[15]}}, ym_lv[15:1] } + { {4{adc_l[23]}}, adc_l[23:10] };
-wire [17:0] mix_r = { {3{vera_r[15]}}, vera_r[15:1] } + { {3{ym_rv[15]}}, ym_rv[15:1] } + { {4{adc_r[23]}}, adc_r[23:10] };
+// full-scale VERA = full-scale YM, as the analog mixer of the X16 (and vinej's MiSTer top): VERA's mix
+// is (PSG + PCM) / 2 already, so VERA x1 + YM / 2 + ADC / 4 (all signed, saturated)
+wire [17:0] mix_l = { {2{vera_l[15]}}, vera_l } + { {3{ym_lv[15]}}, ym_lv[15:1] } + { {4{adc_l[23]}}, adc_l[23:10] };
+wire [17:0] mix_r = { {2{vera_r[15]}}, vera_r } + { {3{ym_rv[15]}}, ym_rv[15:1] } + { {4{adc_r[23]}}, adc_r[23:10] };
 reg [15:0] snd_l = 16'd0, snd_r = 16'd0;
 always @(posedge clk_vera) begin
 	snd_l <= sat16(mix_l);
