@@ -241,6 +241,7 @@ wire [31:0] card_lba;
 wire sdc_error;
 wire [7:0] img_flush, nv_sdc_rd, nv_sdc_wr, nv_byte_out, bk_kind, bk_result;
 wire [31:0] nv_sdc_sector, bk_size;
+reg [15:0] dbg_addr = 16'd0, dbg_data = 16'd0;   // debug values (see below)
 wire bk_mount, bk_flushed;
 
 kg_mcu2 #(
@@ -295,7 +296,7 @@ kg_mcu2 #(
 	.PORT_OUT_DATA(), .PORT_OUT_WR(), .PORT_OUT_READY(4'b1111), .PORT_IN_DATA(32'd0), .PORT_IN_WR(4'd0),
 	.PORT_CFG(128'd0), .PORT_IN_FULL(), .PORT_STAT(), .PORT_STAT_WR(),
 	.RTC_A(rtc_a), .RTC_DI(8'd0), .RTC_CS(1'b0), .RTC_WR_N(1'b1), .RTC_DO(rtc_do),
-	.MATRIX_CMD(matrix_cmd), .MATRIX_CMD_WR(matrix_cmd_wr), .DEBUG_ADDR(16'd0), .DEBUG_DATA(16'd0),
+	.MATRIX_CMD(matrix_cmd), .MATRIX_CMD_WR(matrix_cmd_wr), .DEBUG_ADDR(dbg_addr), .DEBUG_DATA(dbg_data),
 
 	.FT_SPI_ON(ft_spi_on), .FT_VGA_ON(), .FT_RESET(), .FT_SCK(), .FT_MOSI(ft_mosi), .FT_MISO(FT_SPI_MISO),
 	.FT_CS_N(ft_cs_n),
@@ -377,17 +378,19 @@ always @(posedge clk_sys) begin
 	m_reset <= rst_cnt != 12'hFFF;
 end
 
-// the NVRAM file (x16_nvram, img slot 3): asked for once, after the first ROM is in
-wire rom_in_bus;
-kg_sync #(.W(1), .STAGES(2), .INIT(1'b0)) sync_rom_in (.clk(clk_bus), .d(rom_in), .q(rom_in_bus));
-reg rom_in_bus_d = 1'b0;
-always @(posedge clk_bus) rom_in_bus_d <= rom_in_bus;
-wire nv_busy, nv_snoop_we, nv_we;
+// the NVRAM file (x16_nvram, img slot 3): asked for after every FL load (the ROM, a cartridge): the
+// firmware flushes and closes the save before each FL file (core_ioctl_send: bk_flush, bk_close), so
+// the core asks again when the load ended (the file is read back into the RTC: the same bytes)
+reg fl_active_d = 1'b0;
+wire fl_active = ld_active && ld_kind == 2'd2;
+always @(posedge clk_bus) fl_active_d <= fl_active;
+wire nv_start = fl_active_d && !fl_active;
+wire nv_busy, nv_snoop_we, nv_we, nv_mounted;
 wire [6:0] nv_snoop_addr, nv_addr;
 wire [7:0] nv_snoop_data, nv_wdata;
 x16_nvram #(.SLOT(3'd3), .CLK_HZ(48000000)) nvram (
-	.clk(clk_sys), .clk_bus(clk_bus), .reset(areset_bus), .start(rom_in_bus && !rom_in_bus_d),
-	.busy(nv_busy), .mounted(),
+	.clk(clk_sys), .clk_bus(clk_bus), .reset(areset_bus), .start(nv_start),
+	.busy(nv_busy), .mounted(nv_mounted),
 	.nv_we(nv_we), .nv_addr(nv_addr), .nv_wdata(nv_wdata),
 	.nv_snoop_we(nv_snoop_we), .nv_snoop_addr(nv_snoop_addr), .nv_snoop_data(nv_snoop_data),
 	.sdc_img_mounted(sdc_img_mounted), .sdc_img_size(sdc_img_size), .sdc_rd(nv_sdc_rd), .sdc_wr(nv_sdc_wr),
@@ -415,6 +418,7 @@ wire spi_sck, spi_mosi, spi_cs_n;
 wire sdi_cs, sdi_tx_stb;
 wire [7:0] sdi_tx_data, sdi_rx_data;
 wire uart0_txd, uart0_rts, uart1_txd;
+wire [15:0] cpu_pc;
 
 x16_machine machine (
 	.clk_sys(clk_sys), .reset(m_reset), .clk_vera(clk_vera),
@@ -432,7 +436,7 @@ x16_machine machine (
 	.nv_snoop_we(nv_snoop_we), .nv_snoop_addr(nv_snoop_addr), .nv_snoop_data(nv_snoop_data), .nv_dirty_toggle(),
 	.uart0_rxd(sw_wifi ? UART_RX : 1'b1), .uart0_txd(uart0_txd), .uart0_cts(1'b0), .uart0_rts(uart0_rts),
 	.uart1_rxd(1'b1), .uart1_txd(uart1_txd), .uart1_cts(1'b0), .uart1_rts(),
-	.act_led(), .cpu_pc()
+	.act_led(), .cpu_pc(cpu_pc)
 );
 
 // the ESP module: UART 0 with OSD Wi-Fi = On (UART_CTS = our RTS, low = send)
@@ -441,6 +445,17 @@ assign UART_TX = sw_wifi ? uart0_txd : 1'b1;
 assign UART_CTS = sw_wifi ? uart0_rts : 1'b1;
 // the MIDI card
 assign MIDI_TX = uart1_txd;
+
+// debug values for the firmware log (debug=1, logged when they change): the PC of the CPU every
+// ~0.35 s and the reset sources of the machine
+reg [23:0] dbg_cnt = 24'd0;
+always @(posedge clk_bus) begin
+	dbg_cnt <= dbg_cnt + 24'd1;
+	if (dbg_cnt == 24'd0) begin
+		dbg_addr <= cpu_pc;
+		dbg_data <= { 7'd0, m_reset, cart_busy, nv_busy, rom_in, cart_active, sdr_ld_busy, nv_mounted, ld_active, sw_reset };
+	end
+end
 
 // ------------------------------------------------------------------ SDRAM (clk_sys)
 
