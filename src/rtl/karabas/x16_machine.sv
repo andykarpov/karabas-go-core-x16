@@ -15,7 +15,7 @@
 // Memory port (all CPU memory in the SDRAM of the board, byte addresses):
 //   0x000000 + {ram_bank, a[12:0]}  banked RAM, 256 x 8 KB  ($A000-$BFFF)
 //   0x400000 + {rom_bank, a[13:0]}  ROM banks 0-15 (system ROM, read only), 16-31 read $FF (not
-//                                   requested), 32-255 cartridge (writes per cart_wmask)
+//                                   requested), 32-255 cartridge (writes per cart_bank_wr)
 //   0x800000 + a[15:0]              low RAM ($0000-$9EFF)
 //   mem_req: one clock in phase 2 (registered at the end of phase 1: the CPU address settles in
 //   ~17 ns) with mem_addr / mem_we / mem_wdata (held until the next request); mem_rdata must be valid
@@ -36,7 +36,8 @@ module x16_machine (
     // options (static, taken in reset)
     input  wire        cpu_65c02,        // 0 = 65C816 (default), 1 = 65C02
     input  wire        cart_all_ram,     // 1: banks 32-255 all writable
-    input  wire [255:0] cart_wmask,      // the writable cartridge banks (typed .crt)
+    output wire  [7:0] cart_bank,        // karabas: the ROM bank of the request (combinational) ...
+    input  wire        cart_bank_wr,     // ... is a writable cartridge bank (typed .crt: a 256 x 1 RAM outside)
 
     // CPU memory (clk_sys)
     output reg  [24:0] mem_addr,
@@ -297,7 +298,8 @@ module x16_machine (
                                : ~raw_vpb;
     wire [7:0] r_bank = r_vector ? 8'h00 : rom_bank_r;
     wire mem_cs = r_lowram | r_hiram | (r_kernal & (r_bank[7:4] != 4'h1));
-    wire mem_wr = ~raw_rwn & (r_lowram | r_hiram | (r_kernal & (|r_bank[7:5]) & (cart_all_ram | cart_wmask[r_bank])));
+    wire mem_wr = ~raw_rwn & (r_lowram | r_hiram | (r_kernal & (|r_bank[7:5]) & (cart_all_ram | cart_bank_wr)));
+    assign cart_bank = r_bank;
     always @(posedge clk_sys) begin
         mem_req <= 1'b0;
         if (phase == 4'd1) begin                 // every cycle (a repeated one asks again)

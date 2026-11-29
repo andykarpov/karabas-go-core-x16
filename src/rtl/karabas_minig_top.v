@@ -36,7 +36,12 @@
 
  Soft switches (the "index" of the items of core.json):
    0 ROM (FL slot 0)   1 SD image (F slot 1)   2 SD card (Slot / Image)   3 CPU (65C816 / 65C02)
-   4 Wi-Fi (Off / On)   5 Reset (F12)
+   4 Wi-Fi (Off / On)   5 Reset (F12)   6 Cartridge (FL slot 2: .crt / .bin)   7 Cart banks (By cart / All RAM)
+   8 Eject cart
+
+ Cartridge: x16_cart_ld (banks 32-255 zeroed, then a raw ROM image or a typed .crt with its RAM banks
+ writable, volatile); the machine restarts into it. NVRAM: the 89 bytes of the RTC SRAM (the KERNAL
+ settings) in /x16/saves/x16.sav (x16_nvram: kg_bk_ram, img slot 3, core.json loader save_name).
 */
 
 module karabas_minig_top (
@@ -215,7 +220,7 @@ wire [31:0] ld_addr;
 wire ld_active, ld_wr, ld_ready;
 wire dvi_only;
 wire ft_cs_n, ft_mosi, ft_spi_on;
-wire [6*8-1:0] sw;
+wire [9*8-1:0] sw;
 wire osd_wr, osd_en, osd_zoom;
 wire [11:0] osd_waddr;
 wire [7:0] osd_wdata;
@@ -233,10 +238,14 @@ wire [8:0] sdc_byte_addr;
 wire [7:0] sdc_in_data, card_byte_out;
 wire card_rd, card_wr;
 wire [31:0] card_lba;
+wire sdc_error;
+wire [7:0] img_flush, nv_sdc_rd, nv_sdc_wr, nv_byte_out, bk_kind, bk_result;
+wire [31:0] nv_sdc_sector, bk_size;
+wire bk_mount, bk_flushed;
 
 kg_mcu2 #(
-	.CAPS(16'h0010),     // bit 4: the core drives LD_READY
-	.SW_N(6),
+	.CAPS(16'h0012),     // bit 4: the core drives LD_READY; bit 1: backup RAM (x16.sav of x16_nvram)
+	.SW_N(9),
 	.CS_FILTER(3),
 	.ENABLE_OSD(1),
 	.ENABLE_IMG(1),      // the SD image (F slot 1)
@@ -272,14 +281,15 @@ kg_mcu2 #(
 	.OSD_PW(osd_pw), .OSD_PH(osd_ph), .OSD_PLACE(osd_place), .OSD_ZOOM(osd_zoom),
 
 	.SDC_IMG_MOUNTED(sdc_img_mounted), .SDC_IMG_SIZE(sdc_img_size),
-	.SDC_RD({ 6'd0, card_rd, 1'b0 }), .SDC_WR({ 6'd0, card_wr, 1'b0 }), .SDC_SECTOR(card_lba),
-	.SDC_BUSY(sdc_busy), .SDC_DONE(sdc_done), .SDC_ERROR(), .SDC_SLOT(sdc_slot),
+	.SDC_RD(nv_sdc_rd | { 6'd0, card_rd, 1'b0 }), .SDC_WR(nv_sdc_wr | { 6'd0, card_wr, 1'b0 }),
+	.SDC_SECTOR((|nv_sdc_rd || |nv_sdc_wr) ? nv_sdc_sector : card_lba),
+	.SDC_BUSY(sdc_busy), .SDC_DONE(sdc_done), .SDC_ERROR(sdc_error), .SDC_SLOT(sdc_slot),
 	.SDC_BYTE_IN_STROBE(sdc_in_strobe), .SDC_BYTE_ADDR(sdc_byte_addr),
-	.SDC_BYTE_IN_DATA(sdc_in_data), .SDC_BYTE_OUT_DATA(card_byte_out),
-	.IMG_WP(), .IMG_PHYS_WR(), .IMG_PHYS(), .IMG_FLUSH(), .FDD_CHNG_WR(), .FDD_CHNG(),
+	.SDC_BYTE_IN_DATA(sdc_in_data), .SDC_BYTE_OUT_DATA(sdc_slot == 3'd3 ? nv_byte_out : card_byte_out),
+	.IMG_WP(), .IMG_PHYS_WR(), .IMG_PHYS(), .IMG_FLUSH(img_flush), .FDD_CHNG_WR(), .FDD_CHNG(),
 	.FDD_CHNG_REQ(1'b0), .FDD_CHNG_DS(2'd0),
-	.BK_MOUNT(1'b0), .BK_FLUSHED(), .BK_SLOT(3'd0), .BK_SIZE(32'd0),
-	.BK_KIND(8'd0), .BK_RESULT(),
+	.BK_MOUNT(bk_mount), .BK_FLUSHED(bk_flushed), .BK_SLOT(3'd3), .BK_SIZE(bk_size),
+	.BK_KIND(bk_kind), .BK_RESULT(bk_result),
 	.IMG_ACTIVE(),
 
 	.PORT_OUT_DATA(), .PORT_OUT_WR(), .PORT_OUT_READY(4'b1111), .PORT_IN_DATA(32'd0), .PORT_IN_WR(4'd0),
@@ -302,6 +312,8 @@ wire sw_sd_img = sw[2*8];
 wire sw_c02 = sw[3*8];
 wire sw_wifi = sw[4*8];
 wire sw_reset = sw[5*8];
+wire sw_all_ram = sw[7*8];
+wire sw_eject = sw[8*8];
 
 // ------------------------------------------------------------------ input, clock
 
@@ -320,32 +332,71 @@ x16_hid hid (
 wire [64:0] rtc;
 x16_rtc rtc_conv (.clk(clk_bus), .rtc_a(rtc_a), .rtc_do(rtc_do), .rtc(rtc));
 
-// ------------------------------------------------------------------ the ROM (FL slot 0) -> SDRAM
+// ------------------------------------------------------------------ the ROM (FL slot 0), the cartridge (FL slot 2) -> SDRAM
 
 // the bytes of kg_mcu2 (clk_bus) into clk_sys (2:1, the same PLL): ld_wr is two clk_sys long
-wire rom_wr_bus = ld_wr && ld_kind == 2'd2 && ld_slot == 8'd0 && ld_addr[31:19] == 13'd0;   // 512 KB
-reg rom_wr_d = 1'b0;
-always @(posedge clk_sys) rom_wr_d <= rom_wr_bus;
-wire rom_wr = rom_wr_bus && !rom_wr_d;
+reg ld_wr_d = 1'b0;
+always @(posedge clk_sys) ld_wr_d <= ld_wr;
+wire ld_wr_sys = ld_wr && !ld_wr_d;
+wire rom_wr = ld_wr_sys && ld_kind == 2'd2 && ld_slot == 8'd0 && ld_addr[31:19] == 13'd0;   // 512 KB
+wire cart_active = ld_active && ld_kind == 2'd2 && ld_slot == 8'd2;
 wire sdr_ld_busy;
-assign ld_ready = !sdr_ld_busy;
 
-// the machine in reset: the PLLs, the Reset item, while the ROM loads, until a ROM is in; then 4096
-// clocks more
+// the cartridge: zero banks 32-255, a raw image or a typed .crt (x16_cart_ld); Eject zeroes them
+reg eject_d = 1'b0;
+always @(posedge clk_sys) eject_d <= sw_eject;
+wire cart_s_wr, cart_ready, cart_busy;
+wire [24:0] cart_s_addr;
+wire [7:0] cart_s_data;
+wire [7:0] cart_bank;
+wire cart_bank_wr;
+x16_cart_ld cart (
+	.clk(clk_sys), .active(cart_active), .eject(sw_eject && !eject_d),
+	.wr(ld_wr_sys && cart_active), .off(ld_addr[31:23] == 9'd0 ? ld_addr[22:0] : 23'h7FFFFF), .data(ld_data),
+	.ready(cart_ready), .busy(cart_busy),
+	.s_wr(cart_s_wr), .s_addr(cart_s_addr), .s_data(cart_s_data), .s_busy(sdr_ld_busy),
+	.rd_bank(cart_bank), .rd_wr(cart_bank_wr)
+);
+assign ld_ready = !sdr_ld_busy && cart_ready;
+
+// the machine in reset: the PLLs, the Reset item, while the ROM loads, until a ROM is in, while the
+// cartridge loads, while the NVRAM file is read; then 4096 clocks more
 wire rom_active = ld_active && ld_kind == 2'd2 && ld_slot == 8'd0;
 reg rom_in = 1'b0;
 reg rom_active_d = 1'b0;
 reg [11:0] rst_cnt = 12'd0;
 reg m_reset = 1'b1;
+wire nv_busy_sys;
 always @(posedge clk_sys) begin
 	rom_active_d <= rom_active;
 	if (rom_active_d && !rom_active) rom_in <= 1'b1;
-	if (areset || sw_reset || rom_active || !rom_in || sdr_ld_busy)
+	if (areset || sw_reset || rom_active || !rom_in || sdr_ld_busy || cart_busy || nv_busy_sys)
 		rst_cnt <= 12'd0;
 	else if (rst_cnt != 12'hFFF)
 		rst_cnt <= rst_cnt + 12'd1;
 	m_reset <= rst_cnt != 12'hFFF;
 end
+
+// the NVRAM file (x16_nvram, img slot 3): asked for once, after the first ROM is in
+wire rom_in_bus;
+kg_sync #(.W(1), .STAGES(2), .INIT(1'b0)) sync_rom_in (.clk(clk_bus), .d(rom_in), .q(rom_in_bus));
+reg rom_in_bus_d = 1'b0;
+always @(posedge clk_bus) rom_in_bus_d <= rom_in_bus;
+wire nv_busy, nv_snoop_we, nv_we;
+wire [6:0] nv_snoop_addr, nv_addr;
+wire [7:0] nv_snoop_data, nv_wdata;
+x16_nvram #(.SLOT(3'd3), .CLK_HZ(48000000)) nvram (
+	.clk(clk_sys), .clk_bus(clk_bus), .reset(areset_bus), .start(rom_in_bus && !rom_in_bus_d),
+	.busy(nv_busy), .mounted(),
+	.nv_we(nv_we), .nv_addr(nv_addr), .nv_wdata(nv_wdata),
+	.nv_snoop_we(nv_snoop_we), .nv_snoop_addr(nv_snoop_addr), .nv_snoop_data(nv_snoop_data),
+	.sdc_img_mounted(sdc_img_mounted), .sdc_img_size(sdc_img_size), .sdc_rd(nv_sdc_rd), .sdc_wr(nv_sdc_wr),
+	.sdc_sector(nv_sdc_sector), .sdc_busy(sdc_busy), .sdc_done(sdc_done), .sdc_error(sdc_error),
+	.sdc_slot(sdc_slot), .sdc_byte_in_strobe(sdc_in_strobe), .sdc_byte_addr(sdc_byte_addr),
+	.sdc_byte_in_data(sdc_in_data), .sdc_byte_out_data(nv_byte_out), .img_flush(img_flush),
+	.bk_mount(bk_mount), .bk_flushed(bk_flushed), .bk_size(bk_size), .bk_kind(bk_kind), .bk_result(bk_result)
+);
+kg_sync #(.W(1), .STAGES(2), .INIT(1'b1)) sync_nv_busy (.clk(clk_sys), .d(nv_busy), .q(nv_busy_sys));
 
 // ------------------------------------------------------------------ the machine
 
@@ -367,7 +418,7 @@ wire uart0_txd, uart0_rts, uart1_txd;
 
 x16_machine machine (
 	.clk_sys(clk_sys), .reset(m_reset), .clk_vera(clk_vera),
-	.cpu_65c02(sw_c02), .cart_all_ram(1'b0), .cart_wmask(256'd0),
+	.cpu_65c02(sw_c02), .cart_all_ram(sw_all_ram), .cart_bank(cart_bank), .cart_bank_wr(cart_bank_wr),
 	.mem_addr(mem_addr), .mem_req(mem_req), .mem_we(mem_we), .mem_wdata(mem_wdata),
 	.mem_rdata(mem_rdata), .mem_ready(mem_ready), .cpu_phase(cpu_phase),
 	.vram_addr(vram_addr), .vram_wrdata(vram_wrdata), .vram_wrnibblesel(vram_mask),
@@ -377,8 +428,8 @@ x16_machine machine (
 	.sd_img(sw_sd_img), .spi_sck(spi_sck), .spi_mosi(spi_mosi), .spi_miso(SD_DO), .spi_cs_n(spi_cs_n),
 	.sdi_cs(sdi_cs), .sdi_tx_stb(sdi_tx_stb), .sdi_tx_data(sdi_tx_data), .sdi_rx_data(sdi_rx_data),
 	.ps2_key(ps2_key), .ps2_mouse(ps2_mouse), .ps2_wheel(ps2_wheel), .joy1(joy1), .joy2(joy2),
-	.rtc(rtc), .nv_we(1'b0), .nv_addr(7'd0), .nv_wdata(8'd0),
-	.nv_snoop_we(), .nv_snoop_addr(), .nv_snoop_data(), .nv_dirty_toggle(),
+	.rtc(rtc), .nv_we(nv_we), .nv_addr(nv_addr), .nv_wdata(nv_wdata),
+	.nv_snoop_we(nv_snoop_we), .nv_snoop_addr(nv_snoop_addr), .nv_snoop_data(nv_snoop_data), .nv_dirty_toggle(),
 	.uart0_rxd(sw_wifi ? UART_RX : 1'b1), .uart0_txd(uart0_txd), .uart0_cts(1'b0), .uart0_rts(uart0_rts),
 	.uart1_rxd(1'b1), .uart1_txd(uart1_txd), .uart1_cts(1'b0), .uart1_rts(),
 	.act_led(), .cpu_pc()
@@ -399,7 +450,8 @@ x16_sdram sdram (
 	.clk(clk_sys), .init(areset), .phase(cpu_phase),
 	.mem_req(mem_req), .mem_addr(mem_addr), .mem_we(mem_we), .mem_wdata(mem_wdata),
 	.mem_rdata(mem_rdata), .mem_ready(mem_ready),
-	.ld_wr(rom_wr), .ld_addr({ 6'b001000, ld_addr[18:0] }), .ld_data(ld_data), .ld_busy(sdr_ld_busy),
+	.ld_wr(rom_wr | cart_s_wr), .ld_addr(cart_s_wr ? cart_s_addr : { 6'b001000, ld_addr[18:0] }),
+	.ld_data(cart_s_wr ? cart_s_data : ld_data), .ld_busy(sdr_ld_busy),
 	.sdr_a(SDR_A), .sdr_ba(SDR_BA), .sdr_cs_n(sdr_cs_n), .sdr_ras_n(SDR_RAS_N), .sdr_cas_n(SDR_CAS_N),
 	.sdr_we_n(SDR_WE_N), .sdr_dqm(SDR_DQM), .sdr_dq_o(sdr_dq_o), .sdr_dq_oe(sdr_dq_oe), .sdr_dq_i(SDR_DQ)
 );
