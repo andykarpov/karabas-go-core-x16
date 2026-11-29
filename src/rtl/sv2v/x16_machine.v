@@ -1945,7 +1945,8 @@ module x16_machine (
 	clk_vera,
 	cpu_65c02,
 	cart_all_ram,
-	cart_wmask,
+	cart_bank,
+	cart_bank_wr,
 	mem_addr,
 	mem_req,
 	mem_we,
@@ -2008,7 +2009,8 @@ module x16_machine (
 	input wire clk_vera;
 	input wire cpu_65c02;
 	input wire cart_all_ram;
-	input wire [255:0] cart_wmask;
+	output wire [7:0] cart_bank;
+	input wire cart_bank_wr;
 	output reg [24:0] mem_addr;
 	output reg mem_req;
 	output reg mem_we;
@@ -2245,7 +2247,8 @@ module x16_machine (
 	wire r_vector = (cpu02_sel ? ((raw_rwn & (raw_a[15:3] == 13'b1111111111111)) & (raw_a[2:0] != 3'b000)) & (raw_a[2:0] != 3'b001) : ~raw_vpb);
 	wire [7:0] r_bank = (r_vector ? 8'h00 : rom_bank_r);
 	wire mem_cs = (r_lowram | r_hiram) | (r_kernal & (r_bank[7:4] != 4'h1));
-	wire mem_wr = ~raw_rwn & ((r_lowram | r_hiram) | ((r_kernal & |r_bank[7:5]) & (cart_all_ram | cart_wmask[r_bank])));
+	wire mem_wr = ~raw_rwn & ((r_lowram | r_hiram) | ((r_kernal & |r_bank[7:5]) & (cart_all_ram | cart_bank_wr)));
+	assign cart_bank = r_bank;
 	always @(posedge clk_sys) begin
 		mem_req <= 1'b0;
 		if (phase == 4'd1) begin

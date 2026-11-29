@@ -57,7 +57,7 @@ module x16_sim_top (
 
     x16_machine m (
         .clk_sys(clk_sys), .reset(reset), .clk_vera(clk25),
-        .cpu_65c02(c02_q), .cart_all_ram(1'b0), .cart_wmask(256'd0),
+        .cpu_65c02(c02_q), .cart_all_ram(1'b0), .cart_bank(), .cart_bank_wr(1'b0),
         .mem_addr(mem_addr), .mem_req(mem_req), .mem_we(mem_we), .mem_wdata(mem_wdata),
         .mem_rdata(mem_rdata_q), .mem_ready(mem_ready_q),
         .vram_addr(vram_addr), .vram_wrdata(vram_wrdata), .vram_wrnibblesel(vram_mask),

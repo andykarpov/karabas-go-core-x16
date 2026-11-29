@@ -1,7 +1,7 @@
 {
     "id": "x16",
     "name": "Commander X16",
-    "build": "26112903",
+    "build": "26112907",
     "visible": true,
     "type": "osd",
     "order": 33,
@@ -9,7 +9,7 @@
     "rtc_mode": 3,
     "roms": [],
     "boards": {
-        "minig": {"link": 2, "build": "26112903", "bitstream": "karabas_minig.bin"}
+        "minig": {"link": 2, "build": "26112907", "bitstream": "karabas_minig.bin"}
     },
     "osd": [
         {"type": "FL", "name": "ROM", "slot": 0, "extensions": ".bin,.rom", "dir": "/x16", "filename": "rom.bin", "autoload": 1},
@@ -17,6 +17,13 @@
         {"type": "S", "name": "SD card", "options": ["Slot", "Image"], "default": 0, "index": 2},
         {"type": "S", "name": "CPU", "options": ["65C816", "65C02"], "default": 0, "index": 3},
         {"type": "S", "name": "Wi-Fi", "options": ["Off", "On"], "default": 0, "index": 4},
-        {"type": "T", "name": "Reset", "hotkey": "F12", "index": 5}
-    ]
+        {"type": "T", "name": "Reset", "hotkey": "F12", "index": 5},
+        {"type": "FL", "name": "Cartridge", "slot": 2, "extensions": ".crt,.bin", "dir": "/x16"},
+        {"type": "S", "name": "Cart banks", "options": ["By cart", "All RAM"], "default": 0, "index": 7},
+        {"type": "T", "name": "Eject cart", "index": 8}
+    ],
+    "loader": {
+        "dir": "/x16",
+        "save_name": "x16"
+    }
 }

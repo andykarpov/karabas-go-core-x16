@@ -4,7 +4,7 @@
 # change of the lists.
 set -e
 cd "$(dirname "$0")/.."
-GLUE="x16_sdram x16_vram_sram x16_hid x16_rtc x16_sd_card"
+GLUE="x16_sdram x16_vram_sram x16_hid x16_rtc x16_sd_card x16_cart_ld x16_nvram"
 for b in minig; do
 	{ cat x16.prj
 	  for g in $GLUE; do echo "verilog work \"rtl/karabas/$g.v\""; done
