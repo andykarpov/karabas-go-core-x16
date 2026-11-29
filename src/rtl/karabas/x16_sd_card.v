@@ -112,7 +112,7 @@ wire [11:0] c_size1 = size[31:18] == 14'd0 ? 12'd0 : size[31:18] > 14'd4096 ? 12
 reg cmd_bad;
 always @* begin
 	case (cmd)
-		6'd0, 6'd1, 6'd8, 6'd9, 6'd10, 6'd12, 6'd16, 6'd17, 6'd18, 6'd24, 6'd25, 6'd55, 6'd58: cmd_bad = 1'b0;
+		6'd0, 6'd1, 6'd8, 6'd9, 6'd10, 6'd12, 6'd13, 6'd16, 6'd17, 6'd18, 6'd24, 6'd25, 6'd55, 6'd58: cmd_bad = 1'b0;
 		default: cmd_bad = 1'b1;
 	endcase
 end
@@ -132,6 +132,12 @@ always @* begin
 				5'd4: resp = arg[7:0];
 				default: resp = 8'h00;
 			endcase
+		end
+		6'd13: begin
+			// karabas (X16): SEND_STATUS, R2 = R1 + a status byte of 0 (the KERNAL checks with it that
+			// the card is still the same, sdcard_check_alive: both bytes 0)
+			resp_len = 5'd2;
+			resp = 8'h00;
 		end
 		6'd58: begin
 			resp_len = 5'd5;
