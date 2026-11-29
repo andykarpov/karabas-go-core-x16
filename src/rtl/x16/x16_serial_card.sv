@@ -83,7 +83,13 @@ module x16_serial_card
     wire current_parity_stick = lcr[5];
 
     wire [15:0] effective_divisor = (divisor == 16'd0) ? 16'd1 : divisor;
-    wire [23:0] bit_ticks_now = bit_ticks(effective_divisor);   // karabas: 24 bit
+    // karabas: 24 bit, pipelined (the product, then the rounding: 2 clocks after a divisor change)
+    reg  [47:0] ticks_prod = 48'd0;
+    reg  [23:0] bit_ticks_now = 24'd1;
+    always @(posedge clk) begin
+        ticks_prod <= effective_divisor * TICK_K + 48'd32768;
+        bit_ticks_now <= (ticks_prod[47:16] == 32'd0) ? 24'd1 : ticks_prod[39:16];
+    end
 
     // MiSTer's internal modem/TCP bridge doesn't reliably present CTS to the
     // guest core, and ROMTERM may refuse to transmit when it sees CTS low.
@@ -122,16 +128,7 @@ module x16_serial_card
     assign uart_rts = loopback ? 1'b1 : ~mcr[1];
     assign uart_dtr = loopback ? 1'b1 : ~mcr[0];
 
-    // karabas: divisor * TICK_K >> 16 (was (div * CLK_HZ + 460800) / 921600, a run-time division)
-    function [23:0] bit_ticks;
-        input [15:0] div;
-        reg [47:0] scaled;
-        begin
-            scaled = div * TICK_K + 48'd32768;
-            bit_ticks = scaled[39:16];
-            if (scaled[47:16] == 32'd0) bit_ticks = 24'd1;
-        end
-    endfunction
+    // karabas: divisor * TICK_K >> 16 (was (div * CLK_HZ + 460800) / 921600, a run-time division): above
 
     function parity_bit;
         input [7:0] data;

@@ -159,16 +159,16 @@ always @(posedge clk100) begin
         if (start) begin                                   // E0: the low word
             sram_a <= {6'd0, (v_req ? v_addr : pend_addr), 1'b0};
             if (v_req && v_write && !v_partial) begin
-                sram_dq_o <= v_wrdata[15:0]; sram_dq_oe <= |full_b[1:0]; sram_oe_n <= 1'b1;
+                sram_dq_o <= v_wrdata[15:0]; sram_dq_oe <= 1'b1; sram_oe_n <= 1'b1;   // WE only on the bytes
             end else if (!v_req && pend && pend_ready) begin
-                sram_dq_o <= pend_word[15:0]; sram_dq_oe <= |pend_be[1:0]; sram_oe_n <= 1'b1;
+                sram_dq_o <= pend_word[15:0]; sram_dq_oe <= 1'b1; sram_oe_n <= 1'b1;
             end else begin
                 sram_dq_oe <= 1'b0; sram_oe_n <= 1'b0;   // read (or idle: a harmless read)
             end
         end else if (slot == 2'd1) begin                   // E2: the high word
             sram_a  <= {6'd0, w_addr, 1'b1};
             if (w_op == 2'd2 || w_op == 2'd3) begin
-                sram_dq_o <= w_data[31:16]; sram_dq_oe <= |w_be[3:2]; sram_oe_n <= 1'b1;
+                sram_dq_o <= w_data[31:16]; sram_dq_oe <= 1'b1; sram_oe_n <= 1'b1;
             end else begin
                 sram_dq_oe <= 1'b0; sram_oe_n <= 1'b0;
             end

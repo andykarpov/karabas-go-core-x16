@@ -8,8 +8,8 @@
  Clocks: two PLLs (two families, as on the X16 VERA has its own crystal):
    pll_v (CLK_50MHZ, VCO 1000 MHz): clk_vera 25 MHz (VERA, 640 x 480 at 59.5 Hz, the OSD, HDMI, the
           audio, the ADC / DAC), clk_sram 100 MHz (x16_vram_sram: rising edges aligned with clk_vera),
-          clk_hdmi / clk_hdmi_n 125 MHz (the serialiser), clk_50 (the input of pll_s)
-   pll_s (clk_50, VCO 480 MHz): clk_sys 96 MHz (the CPU side of the machine: cpu_ce = 8 MHz, the SDRAM),
+          clk_hdmi / clk_hdmi_n 125 MHz (the serialiser), clk_40 (the input of pll_s)
+   pll_s (clk_40, VCO 480 MHz): clk_sys 96 MHz (the CPU side of the machine: cpu_ce = 8 MHz, the SDRAM),
           clk_bus 48 MHz (kg_mcu2, the loader, the HID formats, the SD image card), clk_8 (FT_CLK_OUT),
           clk_sdr 96 MHz at 315 degrees (SDR_CLK through an ODDR2: the chip samples 1.3 ns before the
           next edge of clk_sys; the read data is in at the second edge after CL)
@@ -151,7 +151,7 @@ kg_pll #(
 	.CLKOUT1_DIVIDE(10),                       // 100 MHz
 	.CLKOUT2_DIVIDE(8),                        // 125 MHz
 	.CLKOUT3_DIVIDE(8), .CLKOUT3_PHASE(180.0), // 125 MHz inverted
-	.CLKOUT4_DIVIDE(20),                       // 50 MHz -> pll_s
+	.CLKOUT4_DIVIDE(25),                       // 40 MHz -> pll_s (its PFD needs 19 MHz at least)
 	.IBUFG(1),
 	.BUFG_MASK(6'b011111)
 ) pll_v (
@@ -160,14 +160,14 @@ kg_pll #(
 	.clk_out(pv),
 	.locked(pv_locked)
 );
-wire clk_vera = pv[0], clk_sram = pv[1], clk_hdmi = pv[2], clk_hdmi_n = pv[3], clk_50 = pv[4];
+wire clk_vera = pv[0], clk_sram = pv[1], clk_hdmi = pv[2], clk_hdmi_n = pv[3], clk_40 = pv[4];
 
 wire [5:0] ps;
 wire ps_locked;
 kg_pll #(
-	.CLKIN_PERIOD(20.0),
-	.DIVCLK_DIVIDE(5),
-	.CLKFBOUT_MULT(48),                        // VCO 480 MHz
+	.CLKIN_PERIOD(25.0),
+	.DIVCLK_DIVIDE(1),
+	.CLKFBOUT_MULT(12),                        // VCO 480 MHz
 	.CLKOUT0_DIVIDE(5),                        // 96 MHz
 	.CLKOUT1_DIVIDE(10),                       // 48 MHz
 	.CLKOUT2_DIVIDE(60),                       // 8 MHz
@@ -175,7 +175,7 @@ kg_pll #(
 	.IBUFG(0),
 	.BUFG_MASK(6'b001111)
 ) pll_s (
-	.clk_in(clk_50),
+	.clk_in(clk_40),
 	.rst(~pv_locked),
 	.clk_out(ps),
 	.locked(ps_locked)
@@ -399,7 +399,7 @@ x16_sdram sdram (
 	.clk(clk_sys), .init(areset), .phase(cpu_phase),
 	.mem_req(mem_req), .mem_addr(mem_addr), .mem_we(mem_we), .mem_wdata(mem_wdata),
 	.mem_rdata(mem_rdata), .mem_ready(mem_ready),
-	.ld_wr(rom_wr), .ld_addr(25'h400000 + { 6'd0, ld_addr[18:0] }), .ld_data(ld_data), .ld_busy(sdr_ld_busy),
+	.ld_wr(rom_wr), .ld_addr({ 6'b001000, ld_addr[18:0] }), .ld_data(ld_data), .ld_busy(sdr_ld_busy),
 	.sdr_a(SDR_A), .sdr_ba(SDR_BA), .sdr_cs_n(sdr_cs_n), .sdr_ras_n(SDR_RAS_N), .sdr_cas_n(SDR_CAS_N),
 	.sdr_we_n(SDR_WE_N), .sdr_dqm(SDR_DQM), .sdr_dq_o(sdr_dq_o), .sdr_dq_oe(sdr_dq_oe), .sdr_dq_i(SDR_DQ)
 );
@@ -423,9 +423,9 @@ x16_vram_sram vsram (
 assign MD = sram_dq_oe ? sram_dq_o : 16'bz;
 assign MRD_N = { sram_oe_n, sram_oe_n };
 // WE: low from the middle of the first clock of the slot pair to the middle of the second
-ODDR2 #(.DDR_ALIGNMENT("C0")) oddr_we0 (.Q(MWR_N[0]), .C0(clk_sram), .C1(~clk_sram), .CE(1'b1),
+ODDR2 #(.DDR_ALIGNMENT("C0"), .SRTYPE("ASYNC")) oddr_we0 (.Q(MWR_N[0]), .C0(clk_sram), .C1(~clk_sram), .CE(1'b1),
 	.D0(~sram_we_slot[0]), .D1(~sram_we_next[0]), .R(1'b0), .S(1'b0));
-ODDR2 #(.DDR_ALIGNMENT("C0")) oddr_we1 (.Q(MWR_N[1]), .C0(clk_sram), .C1(~clk_sram), .CE(1'b1),
+ODDR2 #(.DDR_ALIGNMENT("C0"), .SRTYPE("ASYNC")) oddr_we1 (.Q(MWR_N[1]), .C0(clk_sram), .C1(~clk_sram), .CE(1'b1),
 	.D0(~sram_we_slot[1]), .D1(~sram_we_next[1]), .R(1'b0), .S(1'b0));
 
 // ------------------------------------------------------------------ SD

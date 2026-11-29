@@ -1435,17 +1435,12 @@ module x16_serial_card (
 	wire current_parity_even = lcr[4];
 	wire current_parity_stick = lcr[5];
 	wire [15:0] effective_divisor = (divisor == 16'd0 ? 16'd1 : divisor);
-	function [23:0] bit_ticks;
-		input [15:0] div;
-		reg [47:0] scaled;
-		begin
-			scaled = (div * TICK_K) + 48'd32768;
-			bit_ticks = scaled[39:16];
-			if (scaled[47:16] == 32'd0)
-				bit_ticks = 24'd1;
-		end
-	endfunction
-	wire [23:0] bit_ticks_now = bit_ticks(effective_divisor);
+	reg [47:0] ticks_prod = 48'd0;
+	reg [23:0] bit_ticks_now = 24'd1;
+	always @(posedge clk) begin
+		ticks_prod <= (effective_divisor * TICK_K) + 48'd32768;
+		bit_ticks_now <= (ticks_prod[47:16] == 32'd0 ? 24'd1 : ticks_prod[39:16]);
+	end
 	wire cts_curr = (loopback ? mcr[1] : 1'b1);
 	wire dsr_curr = (loopback ? mcr[0] : 1'b1);
 	wire ri_curr = (loopback ? mcr[2] : uart_ri);
@@ -2110,13 +2105,18 @@ module x16_machine (
 		if (!cpu_reset_n)
 			cpu02_sel <= cpu_65c02;
 	end
-	wire [15:0] cpu_a;
+	wire [15:0] raw_a;
+	wire [7:0] raw_do;
+	wire raw_rwn;
+	wire raw_vpb;
+	wire raw_bus_valid;
+	reg [15:0] cpu_a = 16'd0;
+	reg [7:0] cpu_do = 8'd0;
+	reg cpu_rwn = 1'b1;
+	reg cpu_vpb = 1'b1;
+	reg cpu_bus_valid = 1'b0;
 	wire [7:0] cpu_di;
-	wire [7:0] cpu_do;
-	wire cpu_rwn;
 	wire cpu_sync;
-	wire cpu_vpb;
-	wire cpu_bus_valid;
 	wire vera_irq_n;
 	wire via1_irq_n;
 	wire via2_irq_n;
@@ -2190,13 +2190,21 @@ module x16_machine (
 		.pc(pc02),
 		.bus_valid(bv02)
 	);
-	assign cpu_a = (cpu02_sel ? a02 : a816);
-	assign cpu_do = (cpu02_sel ? do02 : do816);
-	assign cpu_rwn = (cpu02_sel ? rwn02 : rwn816);
+	assign raw_a = (cpu02_sel ? a02 : a816);
+	assign raw_do = (cpu02_sel ? do02 : do816);
+	assign raw_rwn = (cpu02_sel ? rwn02 : rwn816);
 	assign cpu_sync = (cpu02_sel ? sync02 : sync816);
 	assign cpu_pc = (cpu02_sel ? pc02 : pc816);
-	assign cpu_vpb = (cpu02_sel ? 1'b1 : vpb816);
-	assign cpu_bus_valid = (cpu02_sel ? bv02 : bv816);
+	assign raw_vpb = (cpu02_sel ? 1'b1 : vpb816);
+	assign raw_bus_valid = (cpu02_sel ? bv02 : bv816);
+	always @(posedge clk_sys)
+		if (phase == 4'd1) begin
+			cpu_a <= raw_a;
+			cpu_do <= raw_do;
+			cpu_rwn <= raw_rwn;
+			cpu_vpb <= raw_vpb;
+			cpu_bus_valid <= raw_bus_valid;
+		end
 	wire dec_valid = cpu_bus_valid | ~cpu_rwn;
 	wire kernal_cs = dec_valid & (cpu_a[15:14] == 2'b11);
 	wire vera_cs = dec_valid & (cpu_a[15:5] == 11'b10011111001);
@@ -2230,17 +2238,21 @@ module x16_machine (
 	wire vector_fetch = (cpu02_sel ? ((cpu_rwn & (cpu_a[15:3] == 13'b1111111111111)) & (cpu_a[2:0] != 3'b000)) & (cpu_a[2:0] != 3'b001) : ~cpu_vpb);
 	wire [7:0] eff_rom_bank = (vector_fetch ? 8'h00 : rom_bank_r);
 	wire rom_open_sel = eff_rom_bank[7:4] == 4'h1;
-	wire cart_bank = |eff_rom_bank[7:5];
-	wire cart_writable = cart_all_ram | cart_wmask[eff_rom_bank];
-	wire mem_cs = (lowram_cs | hi_ram_cs) | (kernal_cs & ~rom_open_sel);
-	wire mem_wr = ~cpu_rwn & ((lowram_cs | hi_ram_cs) | ((kernal_cs & cart_bank) & cart_writable));
+	wire r_valid = raw_bus_valid | ~raw_rwn;
+	wire r_kernal = r_valid & (raw_a[15:14] == 2'b11);
+	wire r_hiram = r_valid & (raw_a[15:13] == 3'b101);
+	wire r_lowram = ((r_valid & ~(raw_a[15:14] == 2'b11)) & ~(raw_a[15:8] == 8'h9f)) & ~(raw_a[15:13] == 3'b101);
+	wire r_vector = (cpu02_sel ? ((raw_rwn & (raw_a[15:3] == 13'b1111111111111)) & (raw_a[2:0] != 3'b000)) & (raw_a[2:0] != 3'b001) : ~raw_vpb);
+	wire [7:0] r_bank = (r_vector ? 8'h00 : rom_bank_r);
+	wire mem_cs = (r_lowram | r_hiram) | (r_kernal & (r_bank[7:4] != 4'h1));
+	wire mem_wr = ~raw_rwn & ((r_lowram | r_hiram) | ((r_kernal & |r_bank[7:5]) & (cart_all_ram | cart_wmask[r_bank])));
 	always @(posedge clk_sys) begin
 		mem_req <= 1'b0;
 		if (phase == 4'd1) begin
 			mem_req <= mem_cs & cpu_reset_n;
 			mem_we <= mem_wr;
-			mem_wdata <= cpu_do;
-			mem_addr <= (kernal_cs ? {3'b001, eff_rom_bank, cpu_a[13:0]} : (hi_ram_cs ? {4'b0000, ram_bank_r, cpu_a[12:0]} : {9'b010000000, cpu_a}));
+			mem_wdata <= raw_do;
+			mem_addr <= (r_kernal ? {3'b001, r_bank, raw_a[13:0]} : (r_hiram ? {4'b0000, ram_bank_r, raw_a[12:0]} : {9'b010000000, raw_a}));
 		end
 	end
 	reg [4:0] vera_rdaddr = 5'd0;

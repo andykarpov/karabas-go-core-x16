@@ -234,7 +234,7 @@ NET "FLASH_HOLD_N"     LOC="P12"    | IOSTANDARD = LVCMOS33; # CONF_IO3
 # ------------------------------------------------------------------------------------------------------------
 # Timing constraints (karabas_minig_top.v): two PLLs, the PERIOD of CLK_50MHZ derived onto their outputs:
 #   pll_v (VCO 1000 MHz): pv<0> clk_vera 25 MHz (VERA, OSD, HDMI, audio), pv<1> clk_sram 100 MHz (the VRAM
-#          shim, rising edges with clk_vera), pv<2> / pv<3> 125 MHz (the serialiser), pv<4> 50 MHz -> pll_s
+#          shim, rising edges with clk_vera), pv<2> / pv<3> 125 MHz (the serialiser), pv<4> 40 MHz -> pll_s
 #   pll_s (VCO 480 MHz): ps<0> clk_sys 96 MHz (the CPU side, the SDRAM), ps<1> clk_bus 48 MHz (kg_mcu2),
 #          ps<2> clk_8 (FT_CLK_OUT), ps<3> clk_sdr 96 MHz at 315 degrees (SDR_CLK only)
 # The two families are not related in the design (VERA has its own clock as on the X16): TIG between them.
@@ -251,7 +251,6 @@ TIMEGRP "TG_FAM_V" = "TG_CLK_VERA" "TG_CLK_SRAM" "TG_CLK_HDMI";
 TIMEGRP "TG_FAM_S" = "TG_CLK_SYS" "TG_CLK_BUS";
 TIMESPEC "TS_V_TO_S" = FROM "TG_FAM_V" TO "TG_FAM_S" TIG;
 TIMESPEC "TS_S_TO_V" = FROM "TG_FAM_S" TO "TG_FAM_V" TIG;
-NET "areset_async" TIG;
 
 NET "MCU_SCK" TNM_NET = "TG_CLK_MCU";
 TIMESPEC "TS_CLK_MCU" = PERIOD "TG_CLK_MCU" 32 MHz;
@@ -260,7 +259,7 @@ TIMESPEC "TS_BUS_TO_MCU" = FROM "TG_CLK_BUS" TO "TG_CLK_MCU" 17 ns DATAPATHONLY;
 
 # The CPU (x16_machine): its registers change only on cpu_en (1 of 12 clk_sys). Inside it a whole cycle
 # (address -> decode -> data in -> ALU, 31.8 ns in XST); its address / data out are taken by the machine
-# from phase 1 on (2 clocks); its data in is taken at the end of phase 11, the sources settle by phase 8
+# into the bus registers / the memory request at the end of phase 1 (2 clocks); its data in is taken at the end of phase 11, the sources settle by phase 8
 # (the SDRAM pad register, the VERA read sample) or hold the whole cycle (3 clocks).
 INST "machine/u_cpu816/*" TNM = "TG_CPU";
 INST "machine/u_cpu02/*" TNM = "TG_CPU";
@@ -268,10 +267,29 @@ TIMEGRP "TG_NOTCPU" = "TG_CLK_SYS" EXCEPT "TG_CPU";
 TIMESPEC "TS_CPU_CPU" = FROM "TG_CPU" TO "TG_CPU" 100 ns;
 TIMESPEC "TS_CPU_OUT" = FROM "TG_CPU" TO "TG_NOTCPU" 20.8 ns;
 TIMESPEC "TS_CPU_IN" = FROM "TG_NOTCPU" TO "TG_CPU" 31.2 ns;
+# the bus registers of the machine and the memory request take the raw CPU outputs at the end of phase 1
+# only; a path into them from the machine runs through the CPU (the data in, taken by the CPU at the end
+# of phase 11, settled by phase 8): 5 clocks, 4 given
+INST "machine/cpu_a_*" TNM = "TG_BUSREG";
+INST "machine/cpu_do_*" TNM = "TG_BUSREG";
+INST "machine/cpu_rwn" TNM = "TG_BUSREG";
+INST "machine/cpu_vpb" TNM = "TG_BUSREG";
+INST "machine/cpu_bus_valid" TNM = "TG_BUSREG";
+INST "machine/mem_*" TNM = "TG_BUSREG";
+TIMEGRP "TG_NOTCPU_SRC" = "TG_NOTCPU" EXCEPT "TG_BUSREG";
+TIMESPEC "TS_TO_BUSREG" = FROM "TG_NOTCPU_SRC" TO "TG_BUSREG" 41.6 ns;
+# the bus registers back into themselves through the decoder and the CPU: once a cycle (12 clocks)
+TIMESPEC "TS_BUSREG_LOOP" = FROM "TG_BUSREG" TO "TG_BUSREG" 41.6 ns;
+# the same from clk_bus (48 MHz, the same PLL, 2:1): the OSD switches, the byte of the SD image card,
+# the HID words (they hold for many CPU cycles)
+TIMESPEC "TS_BUS_TO_CPU" = FROM "TG_CLK_BUS" TO "TG_CPU" 31.2 ns PRIORITY 1;
+TIMESPEC "TS_BUS_TO_BUSREG" = FROM "TG_CLK_BUS" TO "TG_BUSREG" 41.6 ns PRIORITY 1;
+TIMESPEC "TS_BUS_TO_SYS" = FROM "TG_CLK_BUS" TO "TG_CLK_SYS" 10 ns DATAPATHONLY PRIORITY 2;
 
 # The VRAM shim (x16_vram_sram): VERA's request (clk_vera registers, combinational) is taken 20 ns into
 # the clk_vera cycle, the read data leaves 20 ns before the clk_vera edge that takes it.
 INST "vsram/*" TNM = "TG_SHIM";
+INST "oddr_we*" TNM = "TG_SHIM";
 TIMEGRP "TG_SHIM_100" = "TG_SHIM" EXCEPT "TG_CLK_VERA";
 TIMESPEC "TS_VERA_TO_SHIM" = FROM "TG_CLK_VERA" TO "TG_SHIM_100" 20 ns;
 TIMESPEC "TS_SHIM_TO_VERA" = FROM "TG_SHIM_100" TO "TG_CLK_VERA" 20 ns;
@@ -289,3 +307,8 @@ TIMEGRP "TG_SDR_IN" = PADS("SDR_DQ<*>");
 TIMEGRP "TG_SDR_OUT" = "TG_SDR_IN" PADS("SDR_A<*>") PADS("SDR_BA<*>") PADS("SDR_DQM<*>") PADS("SDR_RAS_N") PADS("SDR_CAS_N") PADS("SDR_WE_N") PADS("FLASH_CS_N");
 TIMESPEC "TS_SDR_OUT" = FROM FFS TO "TG_SDR_OUT" 7 ns DATAPATHONLY;
 TIMESPEC "TS_SDR_IN" = FROM "TG_SDR_IN" TO FFS 4 ns DATAPATHONLY;
+
+# 16550: the bit time = divisor * TICK_K (a product register), the divisor is written by the CPU and used
+# a bit later (several clocks at least)
+INST "machine/u_serial*/ticks_prod*" TNM = "TG_TICKS";
+TIMESPEC "TS_TICKS" = FROM "TG_CLK_SYS" TO "TG_TICKS" 41.6 ns;
