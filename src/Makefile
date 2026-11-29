@@ -1,4 +1,5 @@
 # Commander X16 core for Karabas Go / Mini / Mini G (ISE 14.7, XST).
+#   make              all boards (minig mini go), one at a time
 #   make minig        a board: <board>-xst (.ngc), <board>-impl (.bin), <board>-core (.kg)
 #   make minig-report LUTs, slices, block RAMs and the timing result of the last build
 #   make x16-xst      the machine alone (x16_machine, -iobuf NO): size / Fmax
@@ -15,12 +16,16 @@ prj_src = $(shell sed -n 's/^[a-z]* [a-z0-9_]* "\(.*\)"/\1/p' $(1) 2>/dev/null)
 .NOTPARALLEL:
 
 PART = xc6slx25-ftg256-2
-BOARDS = minig
+BOARDS = minig mini go
 KG = x16.kg
 JSON = core.json
 
+all: $(BOARDS)
+
 # map / par options (cost table 2 by default, the rule of all the cores)
 MAP_T_minig ?= 2
+MAP_T_mini ?= 2
+MAP_T_go ?= 2
 MAP = -logic_opt off -ol high -xe n -xt 3 -register_duplication off -r 4 -global_opt off -mt 2 -detail -ir off -pr b -lc auto -power off
 PAR = -ol high -xe c -mt 4
 INCLUDES = $(wildcard ../modules/rtl/mcu/*.vh)
@@ -65,4 +70,4 @@ x16-report:
 	@sed -n '/Device utilization summary/,/Partition Resource Summary/p' x16.syr | grep -E "Number of (Slice Registers|Slice LUTs|Block RAM/FIFO|DSP48)"
 	@grep -E "Minimum period|Maximum output required|Minimum input arrival" x16.syr | sort -u | head -6
 
-.PHONY: x16-xst x16-report $(BOARDS) $(BOARDS:=-xst) $(BOARDS:=-impl) $(BOARDS:=-core) $(BOARDS:=-report)
+.PHONY: all x16-xst x16-report $(BOARDS) $(BOARDS:=-xst) $(BOARDS:=-impl) $(BOARDS:=-core) $(BOARDS:=-report)
