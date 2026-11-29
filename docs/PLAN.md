@@ -135,3 +135,9 @@ XST (`-iobuf NO`, xc6slx25-2):
 
 ### Ф4. Go / Mini, README, релиз
 - `mktops.py`, сборка всех плат, README en / ru, релиз через karabas-go (cores.json).
+
+**Итог Ф4 (2026-11-29, ветка f4-release, сборка 26112907).**
+- `src/tools/mktops.py` (по образцу core-samcoupe): верхи Go и Mini из верха Mini G, часть тайминга их ucf (выводы — из core-samcoupe), `.prj` / `.xst` / `.ut`. Mini: `MCU_SCK` не на тактовом выводе, 4 `MCU_IO`, сигма-дельта на `AUDIO_L` / `AUDIO_R`, `FT_RESET`. Go: VGA 8:8:8 с `V_CLK` = `clk_vera` инвертированный, `FT_OE_N` = 1, без АЦП, без `FT_CLK_OUT`, линк MCU на `MCU_SPI_*`, `DAC_LRCK` / `DAC_MUTE`, выходы дисковода 0, `FLASH_CS_N` = 1. Обе: SAM2695 работает (MIDI-карта X16): `MIDI_CLK` 12 МГц (`clk_bus` / 4), `MIDI_RESET_N` после сброса.
+- PAR (`-t 2`, тайминг выполнен): **Go 10 992 LUT (73 %), 92 % слайсов; Mini 12 358 LUT (82 %), 97 % слайсов**; Mini G — 26112907 Ф3 (82 % / 93 %).
+- `make` — все платы; один `x16.kg` (go, mini, minig), README en / ru.
+- Go и Mini на плате не запускались.
