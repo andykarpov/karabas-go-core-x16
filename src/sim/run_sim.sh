@@ -3,7 +3,7 @@
 # Verilog, the sv2v Verilog of the machine (rtl/sv2v/x16_machine.v: run tools/sv2v.sh after an SV
 # change), VERA, IKAOPM, the SRAM shim; Verilator with sim/sim_x16.cpp. Runs from src/ (the palette
 # $readmemh path is relative to it). Build in src/sim/build.
-#   sim/run_sim.sh --rom ~/Downloads/karabas-sd-x16/rom.bin --frames 60 --ppm sim/build/boot --text
+#   sim/run_sim.sh --rom ~/Documents/Projects/Retrocomp/ZX-Spectrum/karabas-files/karabas-sd-x16/rom.bin --frames 60 --ppm sim/build/boot --text
 set -e
 cd "$(dirname "$0")/.."
 B=sim/build

@@ -10,7 +10,7 @@ Status: started 2026-11-28. **Ф0 done** (branch `f0-import`): import, VERA for 
 
 Sources: machine glue of [vinej/X16_Mister](https://github.com/vinej/X16_Mister) 3a22474 (MIT), VERA of [X16Community/vera-module](https://github.com/X16Community/vera-module) 6e8bea6 (MIT, upstream, not vinej's patched copy), P65C816 (srg320, SNES_MiSTer, GPL-3), mj65c02 (MIT), IKAOPM (BSD-2). Imported files keep their content; changed lines are marked `karabas:`. The core is GPL v3 (`LICENSE`).
 
-- **Never commit the X16 ROM** (`rom.bin`, any `.hex` / `.mif` of it, test frames that embed it are fine): its KERNAL / BASIC are licensed to the X16 project only. The user loads his own `rom.bin` through an FL slot. Local copies for tests live outside the repo (`~/Downloads/karabas-sd-x16`).
+- **Never commit the X16 ROM** (`rom.bin`, any `.hex` / `.mif` of it, test frames that embed it are fine): its KERNAL / BASIC are licensed to the X16 project only. The user loads his own `rom.bin` through an FL slot. Local copies for tests live outside the repo (`~/Documents/Projects/Retrocomp/ZX-Spectrum/karabas-files/karabas-sd-x16`).
 - Do not use the X16 logo (VERA README).
 - Not taken from vinej: the VERA2 bitmap layer (backlog), MiSTer `sys/`, `sd_card.sv`, PLL / SDRAM IP.
 
